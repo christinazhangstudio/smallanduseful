@@ -2,7 +2,7 @@
 
 Minimal bilingual browser tools. The first tool compresses JPEG, PNG, and WebP images locally in a Web Worker; files are never uploaded.
 
-Sidebar tabs each have a distinct light background color, with an outline marking the active section.
+Sidebar tabs each have a distinct light background color, with an outline marking the active section. **Tools** (Compress) and **eBay** (eBay Support, Sealift) are collapsible groups: an indented slide-down list in the wide sidebar, and a dropdown panel in the narrow top bar.
 
 ## Development
 
@@ -12,7 +12,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-MongoDB is required for **Notes only**. Run it locally at `mongodb://127.0.0.1:27017`, or set `MONGODB_URI`; notes use database `smallanduseful`, collection `notes`, with `MONGODB_DATABASE` available to override the database name. Imported bookmarks use page memory and disappear on reload or navigation. No website data is saved in localStorage, sessionStorage, or IndexedDB; explicit bookmark HTML downloads remain available.
+MongoDB is required for **Notes only**. Run it locally at `mongodb://127.0.0.1:27017`, or set `MONGODB_URI`; notes use database `smallanduseful`, collection `notes`, with `MONGODB_DATABASE` available to override the database name. No website data is saved in localStorage, sessionStorage, or IndexedDB.
 
 Git excludes local environment files (including `.env.test`). Keep `.env.example` free of credentials; ignore rules do not protect files already tracked by Git or added with `git add -f`.
 
@@ -49,7 +49,7 @@ npm run check
 npm run build
 ```
 
-Website verification: check bookmark import/edit disappearing on reload. Create/edit/delete notes against an isolated MongoDB database. Restart the app: remaining notes must still load from MongoDB.
+Website verification: on a wide screen, open and close the **Tools** and **eBay** groups in the sidebar; their links slide open indented beneath the group. On a narrow screen (≤ 860px), the same groups open as dropdown panels below the top bar and close on selection, outside click, or Escape. Create/edit/delete notes against an isolated MongoDB database. Restart the app: remaining notes must still load from MongoDB.
 
 The production build is written to `build/` and includes the Node server and notes API:
 

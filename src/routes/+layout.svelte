@@ -1,19 +1,97 @@
 <script lang="ts">
 	import favicon from '$lib/assets/favicon.svg';
 	import './layout.css';
-	import { fly } from 'svelte/transition';
+	import { fly, slide } from 'svelte/transition';
+	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 
 	let { children } = $props();
 
-	const tabs = [
+	type Link = { href: string; label: string; zh: string; color: string; external?: boolean };
+	type Group = { id: string; label: string; zh: string; color: string; children: Link[] };
+	type Tab = Link | Group;
+
+	const tabs: Tab[] = [
 		{ href: '/', label: 'Home', zh: '首页', color: '#f2dfb7' },
-		{ href: '/compress', label: 'Compress', zh: '压缩图片', color: '#d8e5cf' },
-		{ href: '/bookmarks', label: 'Bookmarks', zh: '书签', color: '#d4e4eb' },
+		{
+			id: 'tools',
+			label: 'Tools',
+			zh: '工具',
+			color: '#d4e4eb',
+			children: [{ href: '/compress', label: 'Compress', zh: '压缩图片', color: '#d8e5cf' }]
+		},
 		{ href: '/notes', label: 'Notes', zh: '便签', color: '#efdbcf' },
-		{ href: 'https://www.ebay.com/help/call_us?type=ContactUs&topicId=4000', label: 'eBay Support', zh: 'eBay 客服', external: true, color: '#e3d8ee' },
-		{ href: 'https://sealift.lystic.dev', label: 'Sealift', zh: 'Sealift', external: true, color: '#f0d8df' }
+		{
+			id: 'ebay',
+			label: 'eBay',
+			zh: 'eBay',
+			color: '#e6e0c6',
+			children: [
+				{ href: 'https://www.ebay.com/help/call_us?type=ContactUs&topicId=4000', label: 'eBay Support', zh: 'eBay 客服', external: true, color: '#e3d8ee' },
+				{ href: 'https://sealift.lystic.dev', label: 'Sealift', zh: 'Sealift', external: true, color: '#f0d8df' }
+			]
+		}
 	];
+
+	const isGroup = (tab: Tab): tab is Group => 'children' in tab;
+	const isCurrent = (link: Link) => !link.external && page.url.pathname === link.href;
+	const holdsCurrent = (group: Group) => group.children.some(isCurrent);
+	const openForCurrentPage = () =>
+		Object.fromEntries(tabs.filter(isGroup).filter(holdsCurrent).map((group) => [group.id, true]));
+
+	// Wide sidebar: groups expand inline and stay open. Narrow top bar: one dropdown at a time,
+	// closed on selection, outside click, or Escape.
+	let open = $state<Record<string, boolean>>(openForCurrentPage());
+	let narrow = $state(false);
+	let ready = $state(false);
+	let reduceMotion = $state(false);
+	let nav = $state<HTMLElement>();
+	let dropRight = $state(16);
+
+	$effect(() => {
+		const small = matchMedia('(max-width: 860px)');
+		const motion = matchMedia('(prefers-reduced-motion: reduce)');
+		const sync = () => {
+			if (small.matches && !narrow) open = {};
+			narrow = small.matches;
+			reduceMotion = motion.matches;
+		};
+		sync();
+		ready = true;
+		small.addEventListener('change', sync);
+		motion.addEventListener('change', sync);
+		return () => {
+			small.removeEventListener('change', sync);
+			motion.removeEventListener('change', sync);
+		};
+	});
+
+	afterNavigate(() => {
+		open = narrow ? {} : { ...open, ...openForCurrentPage() };
+	});
+
+	function toggle(id: string, button: HTMLElement) {
+		if (narrow) {
+			// Drop below the whole top bar (never over other tabs), right-aligned with this button.
+			if (nav) {
+				const bar = nav.getBoundingClientRect();
+				dropRight = Math.max(8, bar.right - button.getBoundingClientRect().right);
+			}
+			open = open[id] ? {} : { [id]: true };
+		} else open[id] = !open[id];
+	}
+
+	function closeDropdowns() {
+		if (narrow) open = {};
+	}
+
+	function outside(event: PointerEvent) {
+		if (narrow && nav && event.target instanceof Node && !nav.contains(event.target)) open = {};
+	}
+
+	function escape(event: KeyboardEvent) {
+		if (event.key === 'Escape') closeDropdowns();
+	}
 	let shiftX = $state(0);
 	let shiftY = $state(0);
 	let hearts = $state<Array<{ id: number; x: number; y: number; drift: number }>>([]);
@@ -102,40 +180,55 @@
 	<meta name="color-scheme" content="light" />
 </svelte:head>
 
+<svelte:window onpointerdown={outside} onkeydown={escape} />
+
 <div class="frame">
-	<nav class="side" aria-label="Sections">
+	<nav class="side" class:ready aria-label="Sections" bind:this={nav} style:--drop-right="{dropRight}px">
 		<a class="brand" href="/" aria-label="Small Useful Page 小万事页 home">
 			<span>Small Useful Page</span>
 			<span lang="zh-Hans">小万事页</span>
 		</a>
-		<ul>
-			{#each tabs as tab (tab.href)}
-				<li>
-					<a
-						href={tab.href}
-						style:--tab-color={tab.color}
-						aria-current={!tab.external && page.url.pathname === tab.href ? 'page' : undefined}
-						target={tab.external ? '_blank' : undefined}
-						rel={tab.external ? 'external' : undefined}
-					>
-						<span class="tab-label">
-							{tab.label}
-							{#if tab.external}
-								<svg class="external" viewBox="0 0 16 16" aria-hidden="true">
-									<path
-										d="M6 3.5H3.5v9h9V10M8.5 3.5H12.5V7.5M12.2 3.8 7 9"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="1.4"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-									/>
-								</svg>
-							{/if}
-						</span>
-						<span lang="zh-Hans">{tab.zh}</span>
-					</a>
-				</li>
+		<ul class="tabs">
+			{#each tabs as tab (isGroup(tab) ? tab.id : tab.href)}
+				{#if isGroup(tab)}
+					<li class="group">
+						<button
+							type="button"
+							class="tab group-toggle"
+							style:--tab-color={tab.color}
+							aria-expanded={!!open[tab.id]}
+							aria-controls="group-{tab.id}"
+							data-holds-current={holdsCurrent(tab) || undefined}
+							onclick={(event) => toggle(tab.id, event.currentTarget)}
+						>
+							<span class="tab-label">{tab.label}</span>
+							{#if tab.zh !== tab.label}<span lang="zh-Hans">{tab.zh}</span>{/if}
+							<svg class="chevron" viewBox="0 0 16 16" aria-hidden="true">
+								<path
+									d="M4 6l4 4 4-4"
+									fill="none"
+									stroke="currentColor"
+									stroke-width="1.6"
+									stroke-linecap="round"
+									stroke-linejoin="round"
+								/>
+							</svg>
+						</button>
+						{#if open[tab.id]}
+							<ul
+								class="sub"
+								id="group-{tab.id}"
+								transition:slide={{ duration: reduceMotion ? 0 : 220 }}
+							>
+								{#each tab.children as link (link.href)}
+									<li>{@render linkTab(link)}</li>
+								{/each}
+							</ul>
+						{/if}
+					</li>
+				{:else}
+					<li>{@render linkTab(tab)}</li>
+				{/if}
 			{/each}
 		</ul>
 	</nav>
@@ -143,6 +236,35 @@
 		{@render children()}
 	</div>
 </div>
+
+{#snippet linkTab(tab: Link)}
+	<a
+		class="tab"
+		href={tab.href}
+		style:--tab-color={tab.color}
+		aria-current={isCurrent(tab) ? 'page' : undefined}
+		target={tab.external ? '_blank' : undefined}
+		rel={tab.external ? 'external' : undefined}
+		onclick={closeDropdowns}
+	>
+		<span class="tab-label">
+			{tab.label}
+			{#if tab.external}
+				<svg class="external" viewBox="0 0 16 16" aria-hidden="true">
+					<path
+						d="M6 3.5H3.5v9h9V10M8.5 3.5H12.5V7.5M12.2 3.8 7 9"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="1.4"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+					/>
+				</svg>
+			{/if}
+		</span>
+		<span lang="zh-Hans">{tab.zh}</span>
+	</a>
+{/snippet}
 <div class="corner-hit" role="presentation" onpointermove={follow} onpointerleave={rest}>
 	<video
 		class="corner"
@@ -205,7 +327,8 @@
 		font-size: 11px;
 	}
 
-	ul {
+	.tabs,
+	.sub {
 		display: flex;
 		flex-direction: column;
 		gap: 4px;
@@ -214,18 +337,28 @@
 		list-style: none;
 	}
 
-	.side li a {
+	.sub {
+		margin: 4px 0 0 12px;
+		padding-left: 10px;
+		border-left: 1px solid var(--line);
+	}
+
+	.tab {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: baseline;
 		gap: 6px;
+		width: 100%;
 		padding: 8px 10px;
+		border: 0;
 		border-radius: 8px;
 		background: var(--tab-color);
 		color: var(--ink);
 		font-size: 14px;
 		font-weight: 500;
+		text-align: left;
 		text-decoration: none;
+		cursor: pointer;
 	}
 
 	.tab-label {
@@ -240,17 +373,45 @@
 		flex: 0 0 auto;
 	}
 
-	.side li a [lang='zh-Hans'] {
+	.chevron {
+		align-self: center;
+		width: 14px;
+		height: 14px;
+		margin-left: auto;
+		flex: 0 0 auto;
+		transition: transform 220ms ease;
+	}
+
+	.group-toggle[aria-expanded='true'] .chevron {
+		transform: rotate(180deg);
+	}
+
+	.tab [lang='zh-Hans'] {
 		font-size: 11px;
 	}
 
-	.side li a:hover {
+	.tab:hover {
 		background: color-mix(in srgb, var(--tab-color), var(--ink) 6%);
 	}
 
-	.side li a[aria-current='page'] {
+	.tab[aria-current='page'] {
 		box-shadow: inset 0 0 0 2px var(--ink);
 		font-weight: 600;
+	}
+
+	.group-toggle[data-holds-current] {
+		font-weight: 600;
+	}
+
+	/* When a group holding the current page is collapsed, the outline moves to its header. */
+	.group-toggle[data-holds-current][aria-expanded='false'] {
+		box-shadow: inset 0 0 0 2px var(--ink);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.chevron {
+			transition: none;
+		}
 	}
 
 	.content {
@@ -341,6 +502,7 @@
 			padding: 10px 16px;
 			border-right: 0;
 			border-bottom: 1px solid var(--line);
+			overflow: visible;
 		}
 
 		.brand {
@@ -354,12 +516,41 @@
 			white-space: nowrap;
 		}
 
-		ul {
+		.tabs {
 			flex: 1;
 			flex-direction: row;
 			flex-wrap: wrap;
 			justify-content: flex-end;
 			min-width: 0;
+		}
+
+		.tab {
+			width: auto;
+		}
+
+		/* Dropdown panel anchored to the sticky top bar so it never covers other tabs; no indent. */
+		.sub {
+			position: absolute;
+			z-index: 3;
+			top: calc(100% + 6px);
+			right: var(--drop-right, 16px);
+			min-width: 168px;
+			margin: 0;
+			padding: 6px;
+			border: 1px solid var(--line);
+			border-radius: 10px;
+			background: var(--paper);
+			box-shadow: 0 10px 22px color-mix(in srgb, var(--ink) 14%, transparent);
+		}
+
+		.sub .tab {
+			width: 100%;
+			white-space: nowrap;
+		}
+
+		/* Server-rendered groups stay hidden on narrow screens until the dropdown logic runs. */
+		.side:not(.ready) .sub {
+			display: none;
 		}
 
 		.corner-hit {

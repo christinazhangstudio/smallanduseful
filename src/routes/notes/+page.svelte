@@ -193,7 +193,7 @@
 <div class="site-shell">
 	<main>
 		<section class="intro">
-			<p class="eyebrow"><span>04 / notes</span><span lang="zh-Hans">便签</span></p>
+			<p class="eyebrow"><span>02 / notes</span><span lang="zh-Hans">便签</span></p>
 			<h1><span>Notes</span><span lang="zh-Hans">便签</span></h1>
 			<p><span>Public shared notes, saved in MongoDB.</span><span lang="zh-Hans">公开共享便签，保存在 MongoDB 中。</span></p>
 		</section>
