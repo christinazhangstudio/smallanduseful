@@ -54,6 +54,15 @@
 	});
 	const dayFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric' });
 
+	// Bank icons from each bank's own site, kept in static/banks.
+	const logos: Record<string, string> = {
+		Chase: '/banks/chase.jpg',
+		'Capital One': '/banks/capital-one.png',
+		Discover: '/banks/discover.png',
+		'Wells Fargo': '/banks/wells-fargo.png',
+		'U.S. Bank': '/banks/us-bank.png'
+	};
+
 	function amount(offer: { amount: number | null; unit: Offer['unit'] | null }) {
 		if (offer.amount === null || offer.unit === null) return '';
 		return offer.unit === 'cash' ? `$${offer.amount.toLocaleString('en-US')}` : `${offer.amount.toLocaleString('en-US')} ${offer.unit}`;
@@ -182,6 +191,15 @@
 					<ul class="offers">
 						{#each found as card (card.id)}
 							<li>
+								{#if logos[card.issuer]}
+									<img class="logo" src={logos[card.issuer]} alt="{card.issuer} logo" width="36" height="36" loading="lazy" />
+								{:else}
+									<span class="logo fallback" aria-hidden="true">{card.issuer.charAt(0)}</span>
+								{/if}
+								<div class="bonus">
+									<strong>{amount(card.offer)}</strong>
+									<span>{requirement(card.offer)}</span>
+								</div>
 								<div class="card-copy">
 									<a class="card-name" href={card.url} target="_blank" rel="external noopener">
 										{card.name}
@@ -191,10 +209,6 @@
 									</a>
 									<span class="issuer">{card.issuer}</span>
 									<q>{card.offer.text}</q>
-								</div>
-								<div class="bonus">
-									<strong>{amount(card.offer)}</strong>
-									<span>{requirement(card.offer)}</span>
 								</div>
 							</li>
 						{/each}
@@ -439,11 +453,28 @@
 
 	.offers li {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto;
+		grid-template-columns: 36px minmax(150px, 190px) minmax(0, 1fr);
 		align-items: center;
-		gap: 8px 20px;
+		gap: 8px 18px;
 		padding: 14px 20px;
 		border-bottom: 1px solid var(--line);
+	}
+
+	.logo {
+		width: 36px;
+		height: 36px;
+		border: 1px solid var(--line);
+		border-radius: 9px;
+		background: #fff;
+		object-fit: contain;
+	}
+
+	.logo.fallback {
+		display: grid;
+		place-items: center;
+		background: #f1e7d8;
+		color: var(--muted);
+		font-weight: 600;
 	}
 
 	.card-copy {
@@ -485,9 +516,7 @@
 
 	.bonus {
 		display: grid;
-		justify-items: end;
 		gap: 2px;
-		text-align: right;
 	}
 
 	.bonus strong {
@@ -597,12 +626,12 @@
 
 	@media (max-width: 640px) {
 		.offers li {
-			grid-template-columns: minmax(0, 1fr);
+			grid-template-columns: 36px minmax(0, 1fr);
+			align-items: start;
 		}
 
-		.bonus {
-			justify-items: start;
-			text-align: left;
+		.card-copy {
+			grid-column: 2;
 		}
 
 		.manual {
