@@ -91,31 +91,3 @@ spec:
       targetPort: http
       protocol: TCP
   type: ClusterIP
----
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: smallanduseful
-  namespace: default
-  labels:
-    app.kubernetes.io/name: smallanduseful
-    app.kubernetes.io/part-of: smallanduseful
-  annotations:
-    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
-spec:
-  ingressClassName: nginx
-  rules:
-    - host: smallanduseful.lystic.dev
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: smallanduseful
-                port:
-                  name: http
-  tls:
-    - hosts:
-        - smallanduseful.lystic.dev
-      secretName: lystic-wildcard-tls

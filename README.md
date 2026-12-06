@@ -70,6 +70,6 @@ kubectl rollout restart deployment/smallanduseful
 kubectl rollout status deployment/smallanduseful
 ```
 
-The manifest runs one instance with a zero-downtime rolling update. Notes use the existing MongoDB service at `mongodb.default.svc.cluster.local:27017` and survive website restarts.
+The manifest runs one instance with a zero-downtime rolling update behind a ClusterIP Service. Public traffic reaches it through the cluster's Cloudflare tunnel (namespace `cloudflare`), not a Kubernetes Ingress. Notes use the existing MongoDB service at `mongodb.default.svc.cluster.local:27017` and survive website restarts.
 
 Production: <https://smallanduseful.lystic.dev>
