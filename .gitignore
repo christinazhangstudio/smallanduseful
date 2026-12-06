@@ -26,7 +26,9 @@ vite.config.ts.timestamp-*
 *.keystore
 key.properties
 
-# Local Android update releases
+# Local Android update releases and leftover build state from the archived
+# Fan yi Xia app (source lives at tag archive/translations-2026-12)
+/mobile/
 /.fan-yi-xia-updates/
 /.fan-yi-xia-build.json
 /.fan-yi-xia-build.json.*.tmp

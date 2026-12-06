@@ -13,7 +13,10 @@ spec:
     matchLabels:
       app.kubernetes.io/name: smallanduseful
   strategy:
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   template:
     metadata:
       labels:
@@ -26,8 +29,6 @@ spec:
         runAsNonRoot: true
         runAsUser: 1000
         runAsGroup: 1000
-        fsGroup: 1000
-        fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -43,10 +44,6 @@ spec:
               value: https://smallanduseful.lystic.dev
             - name: MONGODB_URI
               value: mongodb://mongodb.default.svc.cluster.local:27017
-            - name: SELF_HOSTED_AI_CHAT_COMPLETIONS_URL
-              value: http://192.168.1.157:8080/v1/chat/completions
-            - name: SELF_HOSTED_AI_CHAT_COMPLETIONS_MODEL
-              value: qwen
           readinessProbe:
             httpGet:
               path: /healthz
@@ -105,9 +102,6 @@ metadata:
     app.kubernetes.io/part-of: smallanduseful
   annotations:
     nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/proxy-read-timeout: "130"
-    nginx.ingress.kubernetes.io/proxy-body-size: "100m"
-    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
 spec:
   ingressClassName: nginx
   rules:
