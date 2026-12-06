@@ -2,7 +2,7 @@
 	import { tick } from 'svelte';
 	import { fade, fly } from 'svelte/transition';
 	import { bankLogos } from '$lib/bank-logos';
-	import { pointsCheckedOn, pointsPrograms, type Cell } from '$lib/points-programs';
+	import { pointsCheckedOn, pointsPrograms, type Line } from '$lib/points-programs';
 
 	let open = $state(false);
 	let reduceMotion = $state(false);
@@ -21,6 +21,13 @@
 	const checkedLabel = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' }).format(
 		new Date(pointsCheckedOn + 'T12:00:00Z')
 	);
+
+	const lines = [
+		{ key: 'cashBack', label: 'Cash back' },
+		{ key: 'airlines', label: 'Airlines' },
+		{ key: 'hotels', label: 'Hotels' },
+		{ key: 'misc', label: 'Misc' }
+	] as const;
 
 	async function show() {
 		open = true;
@@ -117,22 +124,14 @@
 								<span>{program.cards}</span>
 							</div>
 						</div>
-						<dl class="facts">
-							<div>
-								<dt>As cash</dt>
-								<dd>{@render cell(program.cash)}</dd>
-							</div>
-							<div>
-								<dt>Bank travel site</dt>
-								<dd>{@render cell(program.travel)}</dd>
-							</div>
-							<div class="wide">
-								<dt>Transfers to airlines and hotels</dt>
-								<dd>
-									{@render cell(program.transfers)}
-									{#if program.note}<span class="note">{@render cell(program.note)}</span>{/if}
-								</dd>
-							</div>
+						<dl class="uses">
+							{#each lines as { key, label } (key)}
+								{@const use = program[key]}
+								<div class:na={use.na}>
+									<dt>{@render icon(key)}<span>{label}</span></dt>
+									<dd>{@render describe(use)}</dd>
+								</div>
+							{/each}
 						</dl>
 						<a class="source" href={program.source.url} target="_blank" rel="external noopener">{program.source.label}</a>
 					</li>
@@ -147,8 +146,26 @@
 	</div>
 {/if}
 
-{#snippet cell(value: Cell)}
-	{value.text}{#if value.reported}{' '}<span class="reported">reported</span>{/if}
+{#snippet describe(use: Line)}
+	{#each use.parts as part, index (index)}{#if index}{' '}{/if}{part.text}{#if part.reported}{' '}<span class="reported">reported</span>{/if}{/each}
+{/snippet}
+
+{#snippet icon(key: (typeof lines)[number]['key'])}
+	<svg viewBox="0 0 16 16" aria-hidden="true">
+		{#if key === 'cashBack'}
+			<rect x="1.75" y="4" width="12.5" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3" />
+			<circle cx="8" cy="8" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3" />
+		{:else if key === 'airlines'}
+			<path d="M1.8 9.2l12-4.2c.7-.2 1.2.5.8 1L12 9.6l-.8 4-1.8-2.7-2.6 1.4.2-2.1-5.2-1z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" />
+		{:else if key === 'hotels'}
+			<path d="M1.75 12.5V4M1.75 9.5h12.5v3M14.25 9.5V8a1.75 1.75 0 0 0-1.75-1.75H7.5v3.25" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+			<circle cx="4.4" cy="7.6" r="1.2" fill="none" stroke="currentColor" stroke-width="1.2" />
+		{:else}
+			<circle cx="3.5" cy="8" r="1.1" fill="currentColor" />
+			<circle cx="8" cy="8" r="1.1" fill="currentColor" />
+			<circle cx="12.5" cy="8" r="1.1" fill="currentColor" />
+		{/if}
+	</svg>
 {/snippet}
 
 <style>
@@ -343,37 +360,46 @@
 		line-height: 1.4;
 	}
 
-	.facts {
+	.uses {
 		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 10px 16px;
+		gap: 8px;
 		margin: 12px 0 0;
 		font-size: 13px;
 		line-height: 1.45;
 	}
 
-	.facts .wide {
-		grid-column: 1 / -1;
+	.uses div {
+		display: grid;
+		grid-template-columns: 96px minmax(0, 1fr);
+		gap: 10px;
+		align-items: baseline;
 	}
 
 	dt {
-		margin-bottom: 2px;
+		display: flex;
+		align-items: center;
+		gap: 6px;
 		color: var(--muted);
-		font-size: 10px;
+		font-size: 11px;
 		font-weight: 600;
-		letter-spacing: 0.06em;
+		letter-spacing: 0.04em;
 		text-transform: uppercase;
+	}
+
+	dt svg {
+		width: 14px;
+		height: 14px;
+		flex: 0 0 auto;
+		transform: translateY(2px);
 	}
 
 	dd {
 		margin: 0;
 	}
 
-	.note {
-		display: block;
-		margin-top: 4px;
+	.uses .na dd {
 		color: var(--muted);
-		font-size: 12px;
+		font-style: italic;
 	}
 
 	.source {
@@ -405,8 +431,9 @@
 	}
 
 	@media (max-width: 420px) {
-		.facts {
+		.uses div {
 			grid-template-columns: minmax(0, 1fr);
+			gap: 2px;
 		}
 	}
 </style>
