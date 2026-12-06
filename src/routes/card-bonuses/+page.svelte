@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import type { BonusState, CardResult, Offer } from '$lib/card-bonuses';
-	import { pointsCheckedOn, pointsPrograms, type Cell } from '$lib/points-programs';
+	import { bankLogos as logos } from '$lib/bank-logos';
+	import PointsDrawer from './PointsDrawer.svelte';
 
 	let { data } = $props();
 
@@ -54,18 +55,6 @@
 		timeZoneName: 'short'
 	});
 	const dayFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric' });
-	const checkedLabel = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' }).format(
-		new Date(pointsCheckedOn + 'T12:00:00Z')
-	);
-
-	// Bank icons from each bank's own site, kept in static/banks.
-	const logos: Record<string, string> = {
-		Chase: '/banks/chase.jpg',
-		'Capital One': '/banks/capital-one.png',
-		Discover: '/banks/discover.png',
-		'Wells Fargo': '/banks/wells-fargo.png',
-		'U.S. Bank': '/banks/us-bank.png'
-	};
 
 	function amount(offer: { amount: number | null; unit: Offer['unit'] | null }) {
 		if (offer.amount === null || offer.unit === null) return '';
@@ -236,46 +225,6 @@
 				</p>
 			</section>
 
-			<section class="panel" aria-labelledby="points-heading">
-				<header class="panel-head">
-					<h2 id="points-heading"><span>How points convert</span><span lang="zh-Hans">点数换算</span></h2>
-					<span class="muted small">Value of one point or mile, as set by each bank</span>
-				</header>
-				<div class="table-wrap">
-					<table class="points">
-						<thead>
-							<tr>
-								<th scope="col">Currency</th>
-								<th scope="col">As cash</th>
-								<th scope="col">Bank travel site</th>
-								<th scope="col">Transfers to airlines and hotels</th>
-							</tr>
-						</thead>
-						<tbody>
-							{#each pointsPrograms as program (program.currency)}
-								<tr>
-									<th scope="row">
-										<span class="currency">{program.currency}</span>
-										<span class="cards-here">{program.cards}</span>
-										<a class="source" href={program.source.url} target="_blank" rel="external noopener">{program.source.label}</a>
-									</th>
-									<td data-label="As cash">{@render cell(program.cash)}</td>
-									<td data-label="Bank travel site">{@render cell(program.travel)}</td>
-									<td data-label="Transfers">
-										{@render cell(program.transfers)}
-										{#if program.note}<span class="cell-note">{@render cell(program.note)}</span>{/if}
-									</td>
-								</tr>
-							{/each}
-						</tbody>
-					</table>
-				</div>
-				<p class="fineprint">
-					Fixed redemption rates only, not estimates of what transfers could be worth. Checked on the linked bank pages on {checkedLabel}; values marked
-					<span class="reported">reported</span> come from credit card news coverage because the bank's card page doesn't state them.
-				</p>
-			</section>
-
 			<section class="panel" aria-labelledby="news-heading">
 				<header class="panel-head">
 					<h2 id="news-heading"><span>Spotted in the news</span><span lang="zh-Hans">新闻里的优惠</span></h2>
@@ -325,9 +274,7 @@
 	</main>
 </div>
 
-{#snippet cell(value: Cell)}
-	{value.text}{#if value.reported}{' '}<span class="reported">reported</span>{/if}
-{/snippet}
+<PointsDrawer />
 
 <style>
 	.site-shell {
@@ -644,89 +591,6 @@
 		font-weight: 600;
 	}
 
-	.table-wrap {
-		overflow-x: auto;
-	}
-
-	.points {
-		width: 100%;
-		border-collapse: collapse;
-		font-size: 13px;
-		line-height: 1.45;
-	}
-
-	.points th,
-	.points td {
-		padding: 12px 14px;
-		border-bottom: 1px solid var(--line);
-		text-align: left;
-		vertical-align: top;
-	}
-
-	.points th:first-child {
-		padding-left: 20px;
-	}
-
-	.points th:last-child,
-	.points td:last-child {
-		padding-right: 20px;
-	}
-
-	.points thead th {
-		color: var(--muted);
-		font-size: 11px;
-		font-weight: 600;
-		letter-spacing: 0.06em;
-		text-transform: uppercase;
-		white-space: nowrap;
-	}
-
-	.points tbody th {
-		width: 30%;
-		font-weight: 400;
-	}
-
-	.points tbody td {
-		width: 23%;
-	}
-
-	.currency,
-	.cards-here,
-	.source,
-	.cell-note {
-		display: block;
-	}
-
-	.currency {
-		font-weight: 600;
-	}
-
-	.cards-here,
-	.cell-note {
-		margin-top: 3px;
-		color: var(--muted);
-		font-size: 12px;
-	}
-
-	.source {
-		margin-top: 4px;
-		width: fit-content;
-		font-size: 12px;
-	}
-
-	.reported {
-		display: inline-block;
-		padding: 0 6px;
-		border-radius: 999px;
-		background: #ead9c4;
-		color: var(--accent-dark);
-		font-size: 10px;
-		font-weight: 600;
-		letter-spacing: 0.02em;
-		line-height: 1.6;
-		vertical-align: 1px;
-	}
-
 	.empty,
 	.manual-note {
 		margin: 0;
@@ -756,52 +620,6 @@
 	}
 
 	@media (max-width: 640px) {
-		/* Stack each table row into a labelled block. */
-		.points thead {
-			display: none;
-		}
-
-		.points,
-		.points tbody,
-		.points tr,
-		.points tbody th,
-		.points tbody td {
-			display: block;
-			width: auto;
-		}
-
-		.points tr {
-			padding: 12px 20px;
-			border-bottom: 1px solid var(--line);
-		}
-
-		.points tbody th,
-		.points td {
-			padding: 0;
-			border: 0;
-		}
-
-		.points tbody th:first-child {
-			padding-left: 0;
-		}
-
-		.points td {
-			margin-top: 8px;
-		}
-
-		.points td::before {
-			content: attr(data-label);
-			display: block;
-			color: var(--muted);
-			font-size: 10px;
-			font-weight: 600;
-			letter-spacing: 0.06em;
-			text-transform: uppercase;
-		}
-
-		.points td:last-child {
-			padding-right: 0;
-		}
 		.offers li {
 			grid-template-columns: 36px minmax(0, 1fr);
 			align-items: start;
