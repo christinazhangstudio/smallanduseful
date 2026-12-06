@@ -34,7 +34,9 @@ Notes are saved in MongoDB and survive app restarts and redeployments. Saves are
 - **Politeness.** Requests go one at a time with a 1.5 s pause and an honest `smallanduseful-bonus-check` user agent; each site's `robots.txt` is honoured, and a page that blocks or rate-limits is reported, never retried around. Pages over 8 MB or slower than 25 s are skipped.
 - **Schedule.** The `smallanduseful-card-bonuses` CronJob runs Mondays at 9 AM America/Chicago and POSTs `/api/card-bonuses/check`; the page's **Check now** button calls the same endpoint. Checks are rate-limited to one per 15 minutes across all instances (an atomic lock document in MongoDB), which also respects the news site's 10-minute crawl delay. The latest 12 checks are kept.
 
-To add a card, append it to `autoCards` with its URL and bonus `unit` (`points`, `miles`, or `cash`); add other card names that appear on its page to `avoid`. Verify it by running a check and confirming the quoted sentence.
+To add a card, append it to `autoCards` with its URL and bonus `unit` (`points`, `miles`, or `cash`); add other card names that appear on its page to `avoid`. Verify it by running a check and confirming the quoted sentence. `npm test` runs the offer-pattern tests in [`extract.test.ts`](src/lib/server/card-bonuses/extract.test.ts); add a case there for any new wording you teach the patterns.
+
+The **How points convert** table is static reference data in [`points-programs.ts`](src/lib/points-programs.ts): fixed cash, bank-travel-site, and transfer rules for each rewards currency, with a link to the bank page used to check it. Values the bank's page doesn't state are flagged `reported: true` (shown with a “reported” tag). Update `pointsCheckedOn` whenever you re-check it.
 
 ## Archived: Saved translations and Fan yi Xia
 
@@ -58,6 +60,7 @@ Restoring also requires re-adding the sidebar tab in `src/routes/+layout.svelte`
 
 ```sh
 npm run check
+npm test
 npm run build
 ```
 

@@ -61,27 +61,51 @@ export function htmlToText(html: string, { scripts = true } = {}): string {
 		.replace(/\s+/g, ' ');
 }
 
-const number = (text: string) => Number(text.replace(/[^\d]/g, ''));
+const number = (text: string) => Number(text.replace(/[^\d]/g, '')) * (/k\s*$/i.test(text) ? 1000 : 1);
+
+const numberWords: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, nine: 9, twelve: 12 };
+const count = (text: string) => numberWords[text.toLowerCase()] ?? Number(text);
+
+// Building blocks. Gaps between keywords use [^.!?] so a match never spans two sentences.
+const verbs = String.raw`(?:earn|get|receive|enjoy|unlock|score|you(?:'|’)ll\s+(?:earn|get|receive))`;
+const cashNumber = String.raw`\d{2,3}(?:,\d{3})*|\d{2,5}`;
+const pointsNumber = String.raw`\d{1,3}(?:,\d{3})+|\d{1,3}\s?[kK]\b`;
+const cashWords = String.raw`(?:\s+(?:cash|bonus|cash rewards|rewards|statement credit|online cash rewards))*\s*(?:bonus|back|cash back|statement credit|cash rewards bonus|rewards bonus|in cash rewards)`;
+// "75,000 points", "75,000 bonus miles", "60k points", "60,000-point bonus"
+const pointsAmount = String.raw`(?<points>${pointsNumber})(?:\s*-\s*|\s+)(?:(?:online\s+)?bonus\s+)?(?<kind>points?|miles?)`;
 
 const amountPattern =
-	String.raw`(?:\$\s?(?<cash>\d{2,3}(?:,\d{3})*|\d{2,5})(?:\s+(?:cash|bonus|cash rewards|rewards|statement credit|online cash rewards))*\s*(?:bonus|back|cash back|statement credit|cash rewards bonus|in cash rewards)` +
-	String.raw`|(?<points>\d{1,3}(?:,\d{3})+)\s+(?:bonus\s+|online\s+bonus\s+)?(?<kind>points|miles))`;
+	String.raw`(?:\$\s?(?<cash>${cashNumber})${cashWords}` +
+	String.raw`|${pointsAmount}` +
+	String.raw`|bonus\s+of\s+(?:\$\s?(?<cashOf>${cashNumber})|(?<pointsOf>${pointsNumber})\s+(?<kindOf>points|miles)))`;
+
+const requirement =
+	String.raw`(?:\b(?:spend|spending|make|making|use|using|charge|charging)\b[^.!?$]{0,80}?\$\s?(?<spend>\d{1,3}(?:,\d{3})*)` +
+	String.raw`|\$\s?(?<spendOf>\d{1,3}(?:,\d{3})*)\s+(?:or\s+more\s+)?(?:in|on)\s+(?:eligible\s+|net\s+|qualifying\s+)?purchases)`;
+
+const countWord = String.raw`\d{1,3}|one|two|three|four|five|six|nine|twelve`;
+const timeWindow =
+	String.raw`(?:\b(?:first|within|in)\s+(?:the\s+|your\s+)?(?:first\s+)?(?<count>${countWord})\s+(?<per>months?|days?)` +
+	String.raw`|\b(?<countOf>${countWord})\s+(?<perOf>months?|days?)\s+(?:of|from|after)\s+(?:account\s+)?opening)`;
 
 const offerPattern = new RegExp(
-	String.raw`(?:earn|get|receive|enjoy)\s+(?:a\s+|an\s+|up\s+to\s+)?(?:one-time\s+)?` +
+	String.raw`${verbs}\s+(?:a\s+|an\s+|up\s+to\s+|a\s+total\s+of\s+)?(?:one-time\s+|limited-time\s+)?` +
 		amountPattern +
-		String.raw`[^.!?]{0,90}?\b(?:after|when|once|if)\b[^.!?]{0,60}?\b(?:spend|spending|make|making|use)\b[^.!?$]{0,60}?\$\s?(?<spend>\d{1,3}(?:,\d{3})*)` +
-		String.raw`[^.!?]{0,80}?\b(?:first|within)\s+(?<count>\d{1,3})\s+(?<per>months?|days?)`,
+		String.raw`[^.!?]{0,140}?\b(?:after|when|once|if)\b[^.!?]{0,80}?` +
+		requirement +
+		String.raw`[^.!?]{0,120}?` +
+		timeWindow,
 	'gi'
 );
 
 const cardmemberPattern = new RegExp(
-	String.raw`New Cardmember Bonus\s*[–—-]\s*(?<points>\d{1,3}(?:,\d{3})+)\s+(?<kind>points|miles)\b[^.!?]{0,80}?\$\s?(?<spend>\d{1,3}(?:,\d{3})*)[^.!?]{0,60}?\bfirst\s+(?<count>\d{1,3})\s+(?<per>months?|days?)`,
+	String.raw`New Cardmember (?:Bonus|Offer)\s*[–—:-]?\s*(?<points>${pointsNumber})\s+(?:bonus\s+)?(?<kind>points|miles)\b[^.!?]{0,80}?\$\s?(?<spend>\d{1,3}(?:,\d{3})*)[^.!?]{0,80}?` +
+		timeWindow,
 	'gi'
 );
 
 const amountOnlyPattern = new RegExp(
-	String.raw`(?:with|earn|get|enjoy)\s+(?:a\s+)?(?:one-time\s+)?` + amountPattern,
+	String.raw`(?:with|${verbs})\s+(?:a\s+|up\s+to\s+)?(?:one-time\s+|limited-time\s+)?` + amountPattern,
 	'gi'
 );
 
@@ -89,22 +113,27 @@ type Candidate = Offer & { index: number; context: string };
 
 function toCandidate(match: RegExpExecArray, text: string): Candidate | null {
 	const groups = match.groups ?? {};
+	const cash = groups.cash ?? groups.cashOf;
+	const points = groups.points ?? groups.pointsOf;
 	let amount: number;
 	let unit: Unit;
-	if (groups.cash) {
-		amount = number(groups.cash);
+	if (cash) {
+		amount = number(cash);
 		unit = 'cash';
-	} else if (groups.points) {
-		amount = number(groups.points);
-		unit = groups.kind.toLowerCase() === 'miles' ? 'miles' : 'points';
+	} else if (points) {
+		amount = number(points);
+		unit = (groups.kind ?? groups.kindOf).toLowerCase().startsWith('mile') ? 'miles' : 'points';
 	} else return null;
-	const window = groups.count
-		? { count: Number(groups.count), unit: groups.per.toLowerCase().startsWith('day') ? ('days' as const) : ('months' as const) }
+	const spend = groups.spend ?? groups.spendOf;
+	const windowCount = groups.count ?? groups.countOf;
+	const per = groups.per ?? groups.perOf;
+	const window = windowCount
+		? { count: count(windowCount), unit: per.toLowerCase().startsWith('day') ? ('days' as const) : ('months' as const) }
 		: null;
 	return {
 		amount,
 		unit,
-		spend: groups.spend ? number(groups.spend) : null,
+		spend: spend ? number(spend) : null,
 		window,
 		text: match[0].trim(),
 		index: match.index,
@@ -119,7 +148,7 @@ function plausible(offer: Offer): boolean {
 
 /** Trims repeated headings ("Earn a $200 bonus Earn a $200 bonus after…") down to the final offer sentence. */
 function tidy(text: string): string {
-	const parts = text.split(/(?=\b(?:earn|get|receive|enjoy)\s)/i);
+	const parts = text.split(new RegExp(`(?=\\b${verbs}\\s)`, 'i'));
 	for (let start = parts.length - 1; start > 0; start -= 1) {
 		const tail = parts.slice(start).join('').trim();
 		if (new RegExp(offerPattern.source, 'i').test(tail) || new RegExp(cardmemberPattern.source, 'i').test(tail)) return tail;
