@@ -7,3 +7,5 @@ npm-debug.log*
 .env
 .env.*
 mobile
+.fan-yi-xia-updates
+.fan-yi-xia-build.json*

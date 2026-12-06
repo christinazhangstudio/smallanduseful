@@ -25,3 +25,8 @@ vite.config.ts.timestamp-*
 *.jks
 *.keystore
 key.properties
+
+# Local Android update releases
+/.fan-yi-xia-updates/
+/.fan-yi-xia-build.json
+/.fan-yi-xia-build.json.*.tmp

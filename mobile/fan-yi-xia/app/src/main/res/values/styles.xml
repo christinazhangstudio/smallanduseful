@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.FanYiXia" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:colorAccent">#215F62</item>
+    </style>
+</resources>

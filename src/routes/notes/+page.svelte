@@ -187,7 +187,7 @@
 
 <svelte:head>
 	<title>Notes · 便签 — Small Useful Page 小万事页</title>
-	<meta name="description" content="A public shared notes board, saved across browsers. Anyone can read, edit, or delete notes. 跨浏览器保存的公开共享便签板，任何人都可以查看、编辑或删除。" />
+	<meta name="description" content="Public shared notes saved in MongoDB. 公开共享便签，保存在 MongoDB 中。" />
 </svelte:head>
 
 <div class="site-shell">
@@ -195,6 +195,7 @@
 		<section class="intro">
 			<p class="eyebrow"><span>04 / notes</span><span lang="zh-Hans">便签</span></p>
 			<h1><span>Notes</span><span lang="zh-Hans">便签</span></h1>
+			<p><span>Public shared notes, saved in MongoDB.</span><span lang="zh-Hans">公开共享便签，保存在 MongoDB 中。</span></p>
 		</section>
 
 		<div class="toolbar">

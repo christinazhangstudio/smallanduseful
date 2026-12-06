@@ -9,7 +9,7 @@ const client = new MongoClient(env.MONGODB_URI || 'mongodb://127.0.0.1:27017', {
 });
 let collection: Promise<Collection<Note>> | undefined;
 
-export async function notesCollection() {
+async function withNotes<T>(operation: (notes: Collection<Note>) => Promise<T>): Promise<T> {
 	collection ??= (async () => {
 		await client.connect();
 		const notes = client.db(env.MONGODB_DATABASE || 'smallanduseful').collection<Note>('notes');
@@ -20,19 +20,21 @@ export async function notesCollection() {
 		throw cause;
 	});
 	try {
-		return await collection;
-	} catch (cause) {
-		console.error('Could not connect to notes storage:', cause);
-		error(503, 'Notes storage is unavailable. Please try again.');
-	}
-}
-
-export async function withNotes<T>(operation: (notes: Collection<Note>) => Promise<T>): Promise<T> {
-	const notes = await notesCollection();
-	try {
-		return await operation(notes);
+		return await operation(await collection);
 	} catch (cause) {
 		console.error('Notes storage operation failed:', cause);
 		error(503, 'Notes storage is unavailable. Please try again.');
 	}
+}
+
+export function listNotes(): Promise<Note[]> {
+	return withNotes((notes) => notes.find({}, { projection: { _id: 0 } }).sort({ _id: -1 }).toArray());
+}
+
+export async function saveNote(note: Note): Promise<void> {
+	await withNotes((notes) => notes.updateOne({ id: note.id }, { $set: note }, { upsert: true }));
+}
+
+export async function deleteNote(id: string): Promise<void> {
+	await withNotes((notes) => notes.deleteOne({ id }));
 }

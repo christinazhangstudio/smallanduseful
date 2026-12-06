@@ -1,2 +1,2 @@
-// Shared conversations and Qwen requests require the application server.
+// Saved translations and Qwen requests require the application server.
 export const prerender = false;

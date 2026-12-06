@@ -3,6 +3,16 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val mobileVersionCode = providers.gradleProperty("fanYiXiaVersionCode").orElse("1").get()
+    .toIntOrNull()?.takeIf { it in 1..2_100_000_000 }
+    ?: error("fanYiXiaVersionCode must be an integer between 1 and 2100000000")
+val mobileVersionName = providers.gradleProperty("fanYiXiaVersionName").orElse("1.0").get()
+    .also {
+        require(it.isNotBlank() && it.length <= 64) {
+            "fanYiXiaVersionName must be nonblank and at most 64 characters"
+        }
+    }
+
 android {
     namespace = "dev.lystic.fanyixia"
     compileSdk = 35
@@ -13,13 +23,15 @@ android {
         applicationId = "dev.lystic.fanyixia"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
-        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        versionCode = mobileVersionCode
+        versionName = mobileVersionName
+        ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64") }
         externalNativeBuild {
             cmake {
+                // Optimize both C and C++ speech compute kernels in development APKs too.
+                cFlags += listOf("-O3")
                 cppFlags += listOf("-std=c++17", "-O3")
-                arguments += "-DANDROID_STL=c++_shared"
+                arguments += listOf("-DANDROID_STL=c++_shared", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON")
             }
         }
     }

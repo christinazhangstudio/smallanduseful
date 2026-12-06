@@ -9,13 +9,10 @@
 		type BookmarkFolder
 	} from '$lib/bookmarks';
 
-	const storageKey = 'smallanduseful.bookmarks';
-
 	let root = $state<BookmarkFolder | null>(null);
 	let query = $state('');
 	let error = $state('');
 	let input = $state<HTMLInputElement>();
-	let source = $state('');
 
 	const visible = $derived(root ? filterFolder(root, query.trim().toLowerCase()) : null);
 	const marks = ['#9a624c', '#6d7a62', '#7a6858', '#8a5a62', '#5f6e78', '#8a7348'];
@@ -42,27 +39,12 @@
 
 	const total = $derived(root ? countBookmarks(root) : 0);
 
-	$effect(() => {
-		const saved = localStorage.getItem(storageKey);
-		if (!saved || root) return;
-		try {
-			root = parseBookmarks(saved);
-			source = saved;
-		} catch {
-			localStorage.removeItem(storageKey);
-		}
-	});
-
 	function importFile(file: File) {
 		error = '';
 		file
 			.text()
 			.then((html) => {
-				const parsed = parseBookmarks(html);
-				const stored = serializeBookmarks(parsed);
-				localStorage.setItem(storageKey, stored);
-				source = stored;
-				root = parseBookmarks(stored);
+				root = parseBookmarks(html);
 			})
 			.catch((cause: unknown) => {
 				error = cause instanceof Error ? cause.message : 'Could not read that file.';
@@ -70,15 +52,8 @@
 	}
 
 	function clearBookmarks() {
-		localStorage.removeItem(storageKey);
 		root = null;
 		error = '';
-	}
-	function save(folder: BookmarkFolder) {
-		const html = serializeBookmarks(folder);
-		localStorage.setItem(storageKey, html);
-		source = html;
-		root = parseBookmarks(html);
 	}
 
 	function deleteBookmark(id: string) {
@@ -88,14 +63,12 @@
 			clearBookmarks();
 			return;
 		}
-		save(next);
+		root = next;
 	}
 
 	function downloadExport() {
 		if (!root) return;
 		const html = serializeBookmarks(root);
-		source = html;
-		localStorage.setItem(storageKey, html);
 		const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
 		const url = URL.createObjectURL(blob);
 		const link = document.createElement('a');
@@ -129,7 +102,7 @@
 	<title>Bookmarks · 书签 — Small Useful Page 小万事页</title>
 	<meta
 		name="description"
-		content="Import a browser bookmark export and keep it on this device. 导入浏览器书签，只保存在本机。"
+		content="Import bookmarks for this page only; imports and edits disappear on reload. 导入书签仅供当前页面使用，刷新后导入内容和修改都会消失。"
 	/>
 </svelte:head>
 
@@ -159,7 +132,7 @@
 			<ol class="steps">
 				<li><span>Chrome, Edge, or Brave: Bookmarks manager → ⋮ → Export bookmarks.</span><span lang="zh-Hans">Chrome、Edge 或 Brave：书签管理器 → ⋮ → 导出书签。</span></li>
 				<li><span>Firefox or Safari: export bookmarks as HTML.</span><span lang="zh-Hans">Firefox 或 Safari：将书签导出为 HTML。</span></li>
-				<li><span>The file stays in this browser. Nothing is uploaded.</span><span lang="zh-Hans">文件只留在这个浏览器里，不会上传。</span></li>
+				<li><span>Nothing is uploaded. Imports and edits disappear on reload.</span><span lang="zh-Hans">不会上传任何内容，刷新后导入内容和修改都会消失。</span></li>
 			</ol>
 			{#if error}<p class="error">{error}</p>{/if}
 		{:else}
@@ -184,7 +157,7 @@
 			{/if}
 		{/if}
 	</main>
-	<footer><span>The export never leaves this browser.</span><span lang="zh-Hans">导出文件不会离开这个浏览器。</span></footer>
+	<footer><span>Bookmarks stay only on this page. Download HTML to keep your changes.</span><span lang="zh-Hans">书签仅保留在当前页面，下载 HTML 可保留修改。</span></footer>
 </div>
 
 {#snippet node(item: Bookmark | BookmarkFolder, depth = 0)}

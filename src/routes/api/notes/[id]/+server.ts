@@ -1,5 +1,5 @@
 import { error, json } from '@sveltejs/kit';
-import { withNotes, type Note } from '$lib/server/notes';
+import { deleteNote, saveNote, type Note } from '$lib/server/notes';
 import type { RequestEvent } from './$types';
 
 export const prerender = false;
@@ -27,12 +27,12 @@ export async function PUT(event: RequestEvent) {
 		!Number.isSafeInteger(value.color) || value.color < 0
 	) error(400, 'A note needs text (up to 100,000 characters) and a nonnegative integer color.');
 	const note: Note = { id, text: value.text.trim(), color: value.color };
-	await withNotes((collection) => collection.updateOne({ id }, { $set: note }, { upsert: true }));
+	await saveNote(note);
 	return json(note, { headers: { 'cache-control': 'no-store' } });
 }
 
 export async function DELETE(event: RequestEvent) {
 	const id = checkRequest(event);
-	await withNotes((collection) => collection.deleteOne({ id }));
+	await deleteNote(id);
 	return new Response(null, { status: 204 });
 }

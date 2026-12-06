@@ -19,7 +19,7 @@ internal object Publisher {
         return uri.toASCIIString().trimEnd('/')
     }
 
-    fun publish(server: String, session: SavedSession): String {
+    fun publish(server: String, session: TranslationSession): String {
         val connection = URL("${normalizeServer(server)}/api/translation-sessions/${session.id}")
             .openConnection() as HttpsURLConnection
         try {
@@ -41,21 +41,21 @@ internal object Publisher {
                 while (true) {
                     val count = it.read(buffer)
                     if (count < 0) break
-                    require(output.size() + count <= 1024 * 1024) { "Server response was too large. Local session is safe." }
+                    require(output.size() + count <= 1024 * 1024) { "Server response was too large. Draft kept in memory; retry safely." }
                     output.write(buffer, 0, count)
                 }
                 output.toString(Charsets.UTF_8.name())
             }.orEmpty()
             if (status !in 200..299) {
                 val detail = runCatching { JSONObject(body).optString("message") }.getOrNull()
-                error("Publish failed (HTTP $status). ${detail.orEmpty()} Local data kept; retry this session safely.")
+                error("Publish failed (HTTP $status). ${detail.orEmpty()} Draft kept in memory; retry safely.")
             }
             val published = JSONObject(body).getJSONObject("session")
             check(published.getString("id") == session.id && published.getString("title") == session.title &&
                 published.getString("chinese") == session.chinese && published.getString("english") == session.english &&
                 Instant.parse(published.getString("recordedAt")) == Instant.parse(session.recordedAt) &&
-                published.getString("transcriptionEngine") == "whisper-base" && published.getString("translationEngine") == "ml-kit") {
-                "Server acknowledgement did not match the saved session. Local data kept; retry safely."
+                published.getString("transcriptionEngine") == "sherpa-ncnn-zipformer-zh-14m" && published.getString("translationEngine") == "ml-kit") {
+                "Server acknowledgement did not match the attempted session. Draft kept in memory; retry safely."
             }
             return published.getString("publishedAt").also { Instant.parse(it) }
         } finally {

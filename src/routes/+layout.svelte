@@ -11,7 +11,7 @@
 		{ href: '/compress', label: 'Compress', zh: '压缩图片', color: '#d8e5cf' },
 		{ href: '/bookmarks', label: 'Bookmarks', zh: '书签', color: '#d4e4eb' },
 		{ href: '/notes', label: 'Notes', zh: '便签', color: '#efdbcf' },
-		{ href: '/translate', label: 'Chinese → English', zh: '中文译英文', color: '#d0e8e1' },
+		{ href: '/translate', label: 'Saved translations', zh: '保存的翻译', color: '#d0e8e1' },
 		{ href: 'https://www.ebay.com/help/call_us?type=ContactUs&topicId=4000', label: 'eBay Support', zh: 'eBay 客服', external: true, color: '#e3d8ee' },
 		{ href: 'https://sealift.lystic.dev', label: 'Sealift', zh: 'Sealift', external: true, color: '#f0d8df' }
 	];

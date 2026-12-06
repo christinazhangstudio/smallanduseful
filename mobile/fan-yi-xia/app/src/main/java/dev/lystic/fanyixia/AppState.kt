@@ -31,25 +31,26 @@ internal data class AppUi(
     val busy: Boolean = true,
     val recording: Boolean = false,
     val elapsedSeconds: Int = 0,
-    val whisperReady: Boolean = false,
+    val speechReady: Boolean = false,
     val translationReady: Boolean = false,
-    val status: String = "Checking local models and saved sessions…",
+    val status: UiMessage = UiMessage(R.string.status_checking),
     val title: String = "",
     val chinese: String = "",
     val english: String = "",
     val recordedAt: String = timestampNow(),
-    val selectedId: String? = null,
-    val sessions: List<SavedSession> = emptyList(),
-    val server: String = Publisher.DEFAULT_SERVER
+    val publishedAt: String? = null,
+    val publishedServer: String? = null,
+    val server: String = Publisher.DEFAULT_SERVER,
+    val transcriptionVersion: Long = 0
 ) {
-    val ready get() = whisperReady && translationReady
-    val hasDraft get() = selectedId == null && (title.isNotBlank() || chinese.isNotBlank() || english.isNotBlank())
+    val ready get() = speechReady && translationReady
+    val sentToCurrentServer get() = publishedAt != null && publishedServer == server
+    val hasUnsentDraft get() = !sentToCurrentServer && (title.isNotBlank() || chinese.isNotBlank() || english.isNotBlank())
 }
 
 internal class AppState(application: Application) : AndroidViewModel(application) {
     private val preferences = application.getSharedPreferences("settings", 0)
     private val modelFiles = ModelFiles(application)
-    private val store = SessionStore(application)
     private val microphone = Microphone()
     private val translator = Translation.getClient(TranslatorOptions.Builder()
         .setSourceLanguage(TranslateLanguage.CHINESE).setTargetLanguage(TranslateLanguage.ENGLISH).build())
@@ -57,83 +58,61 @@ internal class AppState(application: Application) : AndroidViewModel(application
     private val mutable = MutableStateFlow(AppUi(server = preferences.getString("server", Publisher.DEFAULT_SERVER)!!))
     val ui = mutable.asStateFlow()
     private var ticker: Job? = null
+    private var attemptedSession: TranslationSession? = null
 
     init {
         viewModelScope.launch {
             try {
-                val saved = withContext(Dispatchers.IO) { store.list() }
-                mutable.update { it.copy(sessions = saved) }
-                val whisperReady = withContext(Dispatchers.IO) { modelFiles.verified() }
+                val speechReady = withContext(Dispatchers.IO) { modelFiles.verified() }
                 val translationReady = RemoteModelManager.getInstance().isModelDownloaded(chineseModel).await()
-                mutable.update { it.copy(whisperReady = whisperReady, translationReady = translationReady,
-                    status = if (whisperReady && translationReady) "Ready offline. Nothing is shared automatically."
-                    else "Initial preparation needed. Downloads require internet; later recording and translation work offline.") }
-            } catch (error: Exception) {
-                showError(error)
-            } finally {
-                mutable.update { it.copy(busy = false) }
-            }
+                mutable.update { it.copy(speechReady = speechReady, translationReady = translationReady,
+                    status = UiMessage(if (speechReady && translationReady) R.string.status_ready else R.string.status_need_models)) }
+            } catch (error: Exception) { showError(error) }
+            finally { mutable.update { it.copy(busy = false) } }
         }
     }
 
-    fun prepare() = work("Downloading multilingual Whisper base (148 MB)…") {
+    fun prepare() = work(UiMessage(R.string.status_download_speech)) {
         withContext(Dispatchers.IO) {
-            modelFiles.prepare { percent -> mutable.update { it.copy(status = "Downloading and verifying Whisper base: $percent% of 148 MB…") } }
+            modelFiles.prepare { percent -> mutable.update { it.copy(status = UiMessage(R.string.status_download_progress, percent.toString())) } }
         }
-        mutable.update { it.copy(whisperReady = true, status = "Preparing ML Kit Chinese → English (about 30 MB). This can take several minutes…") }
-        // Download is only requested by this explicit preparation action, never by translate().
+        mutable.update { it.copy(speechReady = true, status = UiMessage(R.string.status_download_translation)) }
         translator.downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
-        check(RemoteModelManager.getInstance().isModelDownloaded(chineseModel).await()) {
-            "ML Kit did not confirm the Chinese model. Retry preparation."
-        }
-        mutable.update { it.copy(translationReady = true, status = "Both models ready offline. You can turn on airplane mode.") }
+        if (!RemoteModelManager.getInstance().isModelDownloaded(chineseModel).await()) throw UiFailure(R.string.error_model_missing)
+        mutable.update { it.copy(translationReady = true, status = UiMessage(R.string.status_models_ready)) }
     }
 
     fun titleChanged(text: String) {
-        if (!canEdit()) return
-        mutable.update { it.copy(title = text) }
+        if (!canEdit() || text == mutable.value.title) return
+        attemptedSession = null
+        mutable.update { it.copy(title = text, publishedAt = null, publishedServer = null,
+            status = UiMessage(R.string.status_draft_changed)) }
     }
 
     fun chineseChanged(text: String) {
         if (!canEdit() || text == mutable.value.chinese) return
-        mutable.update { it.copy(chinese = text, english = "", status = "Chinese changed. Translate again before saving; old English was cleared.") }
-    }
-
-    fun newDraft() {
-        if (mutable.value.busy || mutable.value.recording) return
-        mutable.update { it.copy(title = "", chinese = "", english = "", selectedId = null,
-            recordedAt = timestampNow(), status = "New unsaved draft. Save locally to keep it across app restarts.") }
-    }
-
-    fun open(id: String) {
-        if (mutable.value.busy || mutable.value.recording) return
-        val saved = mutable.value.sessions.find { it.id == id } ?: return
-        mutable.update { it.copy(selectedId = saved.id, title = saved.title, chinese = saved.chinese,
-            english = saved.english, recordedAt = saved.recordedAt, status = "Saved record is read-only. Use Edit a copy for changes; the copy gets a new ID.") }
-    }
-
-    fun copySelected() {
-        if (mutable.value.busy || mutable.value.recording || mutable.value.selectedId == null) return
-        mutable.update { it.copy(selectedId = null, status = "Editing an unsaved copy. Saving creates a new session ID; original remains unchanged.") }
+        attemptedSession = null
+        mutable.update { it.copy(chinese = text, english = "", publishedAt = null, publishedServer = null,
+            status = UiMessage(R.string.status_chinese_changed)) }
     }
 
     fun startRecording() {
         val state = mutable.value
-        if (state.busy || state.recording || !state.ready || state.selectedId != null) return
+        if (state.busy || state.recording || !state.ready) return
         try {
             val started = SystemClock.elapsedRealtime()
             microphone.start { Handler(Looper.getMainLooper()).post { stopRecording(false) } }
-            mutable.update { it.copy(recording = true, elapsedSeconds = 0, title = state.title,
-                chinese = "", english = "", recordedAt = timestampNow(), status = "Recording Mandarin locally. Stop to transcribe; maximum 60 seconds.") }
+            attemptedSession = null
+            mutable.update { it.copy(recording = true, elapsedSeconds = 0, title = "", publishedAt = null,
+                publishedServer = null, chinese = "", english = "", recordedAt = timestampNow(),
+                status = UiMessage(R.string.status_recording)) }
             ticker = viewModelScope.launch {
                 while (mutable.value.recording) {
                     mutable.update { it.copy(elapsedSeconds = ((SystemClock.elapsedRealtime() - started) / 1000).toInt().coerceAtMost(60)) }
                     delay(250)
                 }
             }
-        } catch (error: Exception) {
-            showError(error)
-        }
+        } catch (error: Exception) { showError(error) }
     }
 
     fun stopRecording(discard: Boolean) {
@@ -143,49 +122,39 @@ internal class AppState(application: Application) : AndroidViewModel(application
         try {
             val audio = microphone.stop()
             if (discard) {
-                mutable.update { it.copy(status = "Recording stopped and discarded because the capture screen was left. No audio was saved or uploaded.") }
+                mutable.update { it.copy(status = UiMessage(R.string.status_discarded)) }
                 return
             }
-            require(audio.count >= 1600) { "Recording was too short. Record at least a moment of speech and retry." }
-            work("Transcribing Mandarin offline with Whisper base…") {
-                val text = withContext(Dispatchers.Default) {
-                    WhisperNative.transcribe(modelFiles.model.absolutePath, audio.samples, audio.count).toString(Charsets.UTF_8).trim()
-                }
-                require(text.isNotBlank()) { "No speech recognized. Retry in a quieter place, or type the Chinese text." }
-                mutable.update { it.copy(chinese = text, english = "", status = "Mandarin transcribed offline. Review Chinese, then Translate offline. Audio has been discarded.") }
+            transcribeRecording(audio)
+        } catch (error: Exception) { showError(error) }
+    }
+
+    private fun transcribeRecording(audio: CapturedAudio) {
+        if (audio.count < 1600) throw UiFailure(R.string.error_recording_short)
+        work(UiMessage(R.string.status_transcribing)) {
+            val text = withContext(Dispatchers.Default) {
+                MandarinNative.transcribe(modelFiles.model.absolutePath, audio.samples, audio.count).toString(Charsets.UTF_8).trim()
             }
-        } catch (error: Exception) {
-            showError(error)
+            if (text.isBlank()) throw UiFailure(R.string.error_no_speech)
+            // Completion belongs to the ViewModel, not a transient Activity recording/busy transition.
+            mutable.update { it.copy(chinese = text, english = "", transcriptionVersion = it.transcriptionVersion + 1,
+                status = UiMessage(R.string.status_transcribed)) }
         }
     }
 
     fun translate() {
         val text = mutable.value.chinese.trim()
         if (!canEdit() || !mutable.value.translationReady) return
-        work("Translating Chinese → English offline with ML Kit…") {
-            require(text.isNotBlank() && text.length <= 4000) { "Chinese must contain 1–4000 UTF-16 characters." }
-            // No downloadModelIfNeeded call here: no cloud translation or model-download fallback.
+        work(UiMessage(R.string.status_translating)) {
+            if (text.isBlank() || text.length > 4000) throw UiFailure(R.string.error_chinese_limit)
             val english = translator.translate(text).await().trim()
-            require(english.isNotBlank() && english.length <= 16000) { "English translation is empty or too long to save. Shorten the Chinese and retry." }
-            mutable.update { it.copy(chinese = text, english = english, status = "Translated offline. Review both languages, then Save locally.") }
-        }
-    }
-
-    fun save() {
-        val draft = mutable.value
-        if (!canEdit()) return
-        work("Saving only on this device…") {
-            val title = draft.title.trim()
-            val chinese = draft.chinese.trim()
-            val english = draft.english.trim()
-            require(title.isNotBlank() && title.length <= 160) { "Enter a title of 1–160 characters." }
-            require(chinese.isNotBlank() && chinese.length <= 4000 && english.isNotBlank() && english.length <= 16000) {
-                "Review Chinese (1–4000 characters) and translate it before saving."
-            }
-            val session = SavedSession(UUID.randomUUID().toString(), title, chinese, english, draft.recordedAt)
-            val sessions = withContext(Dispatchers.IO) { store.save(session); store.list() }
-            mutable.update { it.copy(sessions = sessions, selectedId = session.id, title = title, chinese = chinese,
-                english = english, status = "Saved locally. It is private until you explicitly Publish PUBLICLY.") }
+            if (english.isBlank() || english.length > 16000) throw UiFailure(R.string.error_english_limit)
+            val changed = text != mutable.value.chinese || english != mutable.value.english
+            if (changed) attemptedSession = null
+            mutable.update { it.copy(chinese = text, english = english,
+                publishedAt = if (changed) null else it.publishedAt,
+                publishedServer = if (changed) null else it.publishedServer,
+                status = UiMessage(R.string.status_translated)) }
         }
     }
 
@@ -193,34 +162,42 @@ internal class AppState(application: Application) : AndroidViewModel(application
         if (mutable.value.busy || mutable.value.recording) return
         try {
             val normalized = Publisher.normalizeServer(value)
-            check(preferences.edit().putString("server", normalized).commit()) { "Server setting could not be saved." }
-            mutable.update { it.copy(server = normalized, status = "Publish destination saved. No data was sent.") }
-        } catch (error: Exception) {
-            showError(error)
-        }
+            if (!preferences.edit().putString("server", normalized).commit()) throw UiFailure(R.string.error_settings)
+            mutable.update { it.copy(server = normalized, status = UiMessage(R.string.status_destination_changed)) }
+        } catch (error: Exception) { showError(error) }
     }
 
-    fun publishSelected(confirmedId: String, confirmedServer: String) {
-        val state = mutable.value
-        if (state.selectedId != confirmedId || state.server != confirmedServer) return
-        val saved = state.sessions.find { it.id == confirmedId } ?: return
-        work("Publishing selected text PUBLICLY to $confirmedServer…") {
-            val sessions = withContext(Dispatchers.IO) {
-                val publishedAt = Publisher.publish(confirmedServer, saved)
-                store.acknowledge(saved.id, confirmedServer, publishedAt)
-                store.list()
+    fun publish(confirmed: AppUi) {
+        val draft = mutable.value
+        if (!canEdit() || draft.server != confirmed.server || draft.title != confirmed.title ||
+            draft.chinese != confirmed.chinese || draft.english != confirmed.english ||
+            draft.recordedAt != confirmed.recordedAt || draft.sentToCurrentServer) return
+        work(UiMessage(R.string.status_sending, confirmed.server)) {
+            val title = draft.title.trim()
+            val chinese = draft.chinese.trim()
+            val english = draft.english.trim()
+            if (title.isBlank() || title.length > 160) throw UiFailure(R.string.error_title)
+            if (chinese.isBlank() || chinese.length > 4000 || english.isBlank() || english.length > 16000) {
+                throw UiFailure(R.string.error_send_translation)
             }
-            mutable.update { it.copy(sessions = sessions, status = "Publication confirmed and acknowledgement saved. This text is now PUBLIC on $confirmedServer.") }
+            // Keep the attempted immutable payload in memory even if its acknowledgement is lost.
+            val session = attemptedSession ?: TranslationSession(
+                UUID.randomUUID().toString(), title, chinese, english, draft.recordedAt
+            ).also { attemptedSession = it }
+            mutable.update { it.copy(title = title, chinese = chinese, english = english) }
+            val publishedAt = withContext(Dispatchers.IO) { Publisher.publish(confirmed.server, session) }
+            mutable.update { it.copy(publishedAt = publishedAt, publishedServer = confirmed.server,
+                status = UiMessage(R.string.status_sent, confirmed.server)) }
         }
     }
 
     fun permissionDenied() {
-        mutable.update { it.copy(status = "Microphone permission denied. Tap Record to retry, or allow Microphone in Android Settings → Apps → Fan yi Xia → Permissions. Typing Chinese still works.") }
+        mutable.update { it.copy(status = UiMessage(R.string.status_permission_denied)) }
     }
 
-    private fun canEdit() = !mutable.value.busy && !mutable.value.recording && mutable.value.selectedId == null
+    private fun canEdit() = !mutable.value.busy && !mutable.value.recording
 
-    private fun work(message: String, action: suspend () -> Unit) {
+    private fun work(message: UiMessage, action: suspend () -> Unit) {
         if (mutable.value.busy || mutable.value.recording) return
         mutable.update { it.copy(busy = true, status = message) }
         viewModelScope.launch {
@@ -232,14 +209,14 @@ internal class AppState(application: Application) : AndroidViewModel(application
 
     private fun showError(error: Exception) {
         if (error is CancellationException) throw error
-        mutable.update { it.copy(status = error.message ?: "Operation failed. Local saved sessions are unchanged; retry when ready.") }
+        mutable.update { it.copy(status = if (error is UiFailure) UiMessage(error.resource)
+            else UiMessage(R.string.error_operation, error.message ?: error.javaClass.simpleName)) }
     }
 
     override fun onCleared() {
         ticker?.cancel()
         runCatching { microphone.stop() }
         translator.close()
-        store.close()
         super.onCleared()
     }
 }
