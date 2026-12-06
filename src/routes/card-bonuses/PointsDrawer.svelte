@@ -97,7 +97,7 @@
 
 		<div class="drawer-body">
 			<ul class="programs">
-				{#each pointsPrograms as program (program.currency)}
+				{#each pointsPrograms as program, programIndex (program.currency)}
 					<li>
 						<div class="program-head">
 							<span class="logos" class:stack={program.issuers.length > 1}>
@@ -129,25 +129,33 @@
 								{@const use = program[key]}
 								<div class:na={use.na}>
 									<dt>{@render icon(key)}<span>{label}</span></dt>
-									<dd>{@render describe(use)}</dd>
+									<dd>{@render describe(use, programIndex)}</dd>
 								</div>
 							{/each}
 						</dl>
-						<a class="source" href={program.source.url} target="_blank" rel="external noopener">{program.source.label}</a>
+						<ol class="sources" aria-label="Sources for {program.currency}">
+							{#each program.sources as source, sourceIndex (source.url)}
+								<li id="points-source-{programIndex}-{sourceIndex + 1}">
+									<span class="source-number">{sourceIndex + 1}</span>
+									<a href={source.url} target="_blank" rel="external noopener">{source.label}</a>
+								</li>
+							{/each}
+						</ol>
 					</li>
 				{/each}
 			</ul>
 			<p class="fineprint">
-				Fixed redemption rates only, not estimates of what transfers could be worth. Checked on the linked bank pages on {checkedLabel};
-				values marked <span class="reported">reported</span> come from credit card news coverage because the bank's card page doesn't state them.
+				Fixed redemption rates only, not estimates of what transfers could be worth. Each numbered note links to the bank’s own
+				rewards agreement, terms, transfer-partner page, or points-value tool, checked on {checkedLabel}.
+				<span class="unconfirmed">unconfirmed</span> marks rules the bank only shows after sign-in or with the card, so they couldn’t be checked.
 			</p>
 		</div>
 	</aside>
 	</div>
 {/if}
 
-{#snippet describe(use: Line)}
-	{#each use.parts as part, index (index)}{#if index}{' '}{/if}{part.text}{#if part.reported}{' '}<span class="reported">reported</span>{/if}{/each}
+{#snippet describe(use: Line, programIndex: number)}
+	{#each use.parts as part, index (index)}{#if index}{' '}{/if}{part.text}{#if part.cite?.length}<sup class="cite">{#each part.cite as number, citeIndex (number)}{#if citeIndex},{/if}<a href="#points-source-{programIndex}-{number}" aria-label="Source {number}">{number}</a>{/each}</sup>{/if}{#if part.unconfirmed}{' '}<span class="unconfirmed">unconfirmed</span>{/if}{/each}
 {/snippet}
 
 {#snippet icon(key: (typeof lines)[number]['key'])}
@@ -402,14 +410,60 @@
 		font-style: italic;
 	}
 
-	.source {
-		display: inline-block;
-		margin-top: 10px;
-		color: var(--ink);
-		font-size: 12px;
+	.sources {
+		display: grid;
+		gap: 3px;
+		margin: 12px 0 0;
+		padding: 10px 0 0;
+		border-top: 1px dashed var(--line);
+		list-style: none;
+		font-size: 11.5px;
+		line-height: 1.4;
 	}
 
-	.reported {
+	.sources li {
+		display: flex;
+		gap: 6px;
+		padding: 0;
+		border: 0;
+		scroll-margin: 90px;
+	}
+
+	.sources li:target {
+		background: color-mix(in srgb, #d9dcef, transparent 30%);
+		border-radius: 4px;
+	}
+
+	.source-number {
+		flex: 0 0 auto;
+		min-width: 14px;
+		color: var(--muted);
+		font-variant-numeric: tabular-nums;
+		text-align: right;
+	}
+
+	.sources a {
+		color: var(--ink);
+	}
+
+	.cite {
+		margin-left: 1px;
+		color: var(--muted);
+		font-size: 9px;
+		line-height: 0;
+	}
+
+	.cite a {
+		color: var(--accent-dark);
+		font-weight: 600;
+		text-decoration: none;
+	}
+
+	.cite a:hover {
+		text-decoration: underline;
+	}
+
+	.unconfirmed {
 		display: inline-block;
 		padding: 0 6px;
 		border-radius: 999px;
