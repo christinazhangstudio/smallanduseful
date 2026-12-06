@@ -91,3 +91,64 @@ spec:
       targetPort: http
       protocol: TCP
   type: ClusterIP
+---
+# Weekly card bonus check: asks the site to run its check (same endpoint as the page's "Check now" button).
+# 202 = started, 429 = a check ran in the last 15 minutes; both count as success.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: smallanduseful-card-bonuses
+  namespace: default
+  labels:
+    app.kubernetes.io/name: smallanduseful-card-bonuses
+    app.kubernetes.io/part-of: smallanduseful
+spec:
+  schedule: "0 9 * * 1"
+  timeZone: America/Chicago
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 3
+      activeDeadlineSeconds: 600
+      ttlSecondsAfterFinished: 604800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: smallanduseful-card-bonuses
+            app.kubernetes.io/part-of: smallanduseful
+        spec:
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 100
+            runAsGroup: 101
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: trigger
+              image: docker.io/curlimages/curl:8.11.1
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 -X POST \
+                    -H 'content-type: application/json' -H 'x-trigger: scheduled' -d '{}' \
+                    http://smallanduseful.default.svc.cluster.local/api/card-bonuses/check)
+                  echo "card bonus check: HTTP $code"
+                  [ "$code" = 202 ] || [ "$code" = 429 ]
+              resources:
+                requests:
+                  cpu: 5m
+                  memory: 16Mi
+                limits:
+                  cpu: 100m
+                  memory: 32Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true

@@ -18,7 +18,10 @@
 			label: 'Tools',
 			zh: '工具',
 			color: '#d4e4eb',
-			children: [{ href: '/compress', label: 'Compress', zh: '压缩图片', color: '#d8e5cf' }]
+			children: [
+				{ href: '/compress', label: 'Compress', zh: '压缩图片', color: '#d8e5cf' },
+				{ href: '/card-bonuses', label: 'Card bonuses', zh: '开卡奖励', color: '#d9dcef' }
+			]
 		},
 		{ href: '/notes', label: 'Notes', zh: '便签', color: '#efdbcf' },
 		{

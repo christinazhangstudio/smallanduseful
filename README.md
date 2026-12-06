@@ -2,7 +2,7 @@
 
 Minimal bilingual browser tools. The first tool compresses JPEG, PNG, and WebP images locally in a Web Worker; files are never uploaded.
 
-Sidebar tabs each have a distinct light background color, with an outline marking the active section. **Tools** (Compress) and **eBay** (eBay Support, Sealift) are collapsible groups: an indented slide-down list in the wide sidebar, and a dropdown panel in the narrow top bar.
+Sidebar tabs each have a distinct light background color, with an outline marking the active section. **Tools** (Compress, Card bonuses) and **eBay** (eBay Support, Sealift) are collapsible groups: an indented slide-down list in the wide sidebar, and a dropdown panel in the narrow top bar.
 
 ## Development
 
@@ -12,7 +12,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-MongoDB is required for **Notes only**. Run it locally at `mongodb://127.0.0.1:27017`, or set `MONGODB_URI`; notes use database `smallanduseful`, collection `notes`, with `MONGODB_DATABASE` available to override the database name. No website data is saved in localStorage, sessionStorage, or IndexedDB.
+MongoDB is required for **Notes** and **Card bonuses**. Run it locally at `mongodb://127.0.0.1:27017`, or set `MONGODB_URI`; data lives in database `smallanduseful` (collections `notes`, `cardBonusChecks`, `cardBonusLocks`), with `MONGODB_DATABASE` available to override the database name. No website data is saved in localStorage, sessionStorage, or IndexedDB.
 
 Git excludes local environment files (including `.env.test`). Keep `.env.example` free of credentials; ignore rules do not protect files already tracked by Git or added with `git add -f`.
 
@@ -23,6 +23,18 @@ The **eBay Support / eBay 客服** tab opens [eBay's official contact flow](http
 Notes are a **public shared board**, not account-private storage. Anyone who can reach the site can read, edit, or delete them; do not store sensitive information. Reload Notes in another browser to see the latest shared data. Individual note writes avoid replacing unrelated notes from another browser; simultaneous edits to the same note use the last successful write.
 
 Notes are saved in MongoDB and survive app restarts and redeployments. Saves are confirmed only after the database write completes. If shared notes cannot load, writing is disabled until loading succeeds. Existing records in the configured `notes` collection are reused; old browser-only data is not read or imported.
+
+## Card bonuses
+
+**Tools → Card bonuses / 开卡奖励** (`/card-bonuses`) lists public credit card sign-up offers. No AI models are involved: everything is fixed rules and regular expressions.
+
+- **Bank websites.** Each card in [`cards.ts`](src/lib/server/card-bonuses/cards.ts) is fetched from its official page and parsed by [`extract.ts`](src/lib/server/card-bonuses/extract.ts), which finds sentences like “Earn 75,000 points after you spend $5,000 in the first 3 months” and keeps the one in the card's currency that isn't a cross-sell banner. Visible text is searched first; script data only for cards marked `scripts: true` (Capital One). If a bank redesigns its page, that card shows under “Couldn't read this time” instead of a wrong number.
+- **News feed.** The Doctor of Credit `signup-bonus` tag feed is filtered by title patterns ([`feed.ts`](src/lib/server/card-bonuses/feed.ts)) for card bonus posts from the last 90 days, plus a link to their monthly “Best Current Credit Card Sign Up Bonuses” roundup.
+- **Check by hand.** American Express, Citi, Bank of America, and free-night hotel offers load or personalise offers in the browser, so they're listed as links (`manualCards`).
+- **Politeness.** Requests go one at a time with a 1.5 s pause and an honest `smallanduseful-bonus-check` user agent; each site's `robots.txt` is honoured, and a page that blocks or rate-limits is reported, never retried around. Pages over 8 MB or slower than 25 s are skipped.
+- **Schedule.** The `smallanduseful-card-bonuses` CronJob runs Mondays at 9 AM America/Chicago and POSTs `/api/card-bonuses/check`; the page's **Check now** button calls the same endpoint. Checks are rate-limited to one per 15 minutes across all instances (an atomic lock document in MongoDB), which also respects the news site's 10-minute crawl delay. The latest 12 checks are kept.
+
+To add a card, append it to `autoCards` with its URL and bonus `unit` (`points`, `miles`, or `cash`); add other card names that appear on its page to `avoid`. Verify it by running a check and confirming the quoted sentence.
 
 ## Archived: Saved translations and Fan yi Xia
 
@@ -49,9 +61,9 @@ npm run check
 npm run build
 ```
 
-Website verification: on a wide screen, open and close the **Tools** and **eBay** groups in the sidebar; their links slide open indented beneath the group. On a narrow screen (≤ 860px), the same groups open as dropdown panels below the top bar and close on selection, outside click, or Escape. Create/edit/delete notes against an isolated MongoDB database. Restart the app: remaining notes must still load from MongoDB.
+Website verification: on a wide screen, open and close the **Tools** and **eBay** groups in the sidebar; their links slide open indented beneath the group. On a narrow screen (≤ 860px), the same groups open as dropdown panels below the top bar and close on selection, outside click, or Escape. Create/edit/delete notes against an isolated MongoDB database. Restart the app: remaining notes must still load from MongoDB. On Card bonuses, press **Check now**: the button should switch to “Checking”, results should appear after about a minute, and a second check within 15 minutes should be refused (HTTP 429).
 
-The production build is written to `build/` and includes the Node server and notes API:
+The production build is written to `build/` and includes the Node server, notes API, and card bonus API:
 
 ```sh
 npm start
@@ -70,6 +82,6 @@ kubectl rollout restart deployment/smallanduseful
 kubectl rollout status deployment/smallanduseful
 ```
 
-The manifest runs one instance with a zero-downtime rolling update behind a ClusterIP Service. Public traffic reaches it through the cluster's Cloudflare tunnel (namespace `cloudflare`), not a Kubernetes Ingress. Notes use the existing MongoDB service at `mongodb.default.svc.cluster.local:27017` and survive website restarts.
+The manifest runs one instance with a zero-downtime rolling update behind a ClusterIP Service, plus the weekly card bonus CronJob. Public traffic reaches it through the cluster's Cloudflare tunnel (namespace `cloudflare`), not a Kubernetes Ingress. Notes use the existing MongoDB service at `mongodb.default.svc.cluster.local:27017` and survive website restarts.
 
 Production: <https://smallanduseful.lystic.dev>

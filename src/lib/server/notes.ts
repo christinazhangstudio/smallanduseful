@@ -1,18 +1,14 @@
-import { env } from '$env/dynamic/private';
 import { error } from '@sveltejs/kit';
-import { MongoClient, type Collection } from 'mongodb';
+import type { Collection } from 'mongodb';
+import { database } from './db';
 
 export type Note = { id: string; text: string; color: number };
 
-const client = new MongoClient(env.MONGODB_URI || 'mongodb://127.0.0.1:27017', {
-	serverSelectionTimeoutMS: 5000
-});
 let collection: Promise<Collection<Note>> | undefined;
 
 async function withNotes<T>(operation: (notes: Collection<Note>) => Promise<T>): Promise<T> {
 	collection ??= (async () => {
-		await client.connect();
-		const notes = client.db(env.MONGODB_DATABASE || 'smallanduseful').collection<Note>('notes');
+		const notes = (await database()).collection<Note>('notes');
 		await notes.createIndex({ id: 1 }, { unique: true });
 		return notes;
 	})().catch((cause) => {
