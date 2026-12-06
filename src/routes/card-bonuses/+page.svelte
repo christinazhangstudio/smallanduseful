@@ -265,10 +265,6 @@
 			</section>
 		{/if}
 	</main>
-	<footer>
-		<span>Public offers only: targeted, pre-approved, and referral offers can differ. Always confirm terms on the bank's page.</span>
-		<span lang="zh-Hans">仅限公开优惠，定向和推荐优惠可能不同。申请前请在银行官网确认条款。</span>
-	</footer>
 </div>
 
 <style>
@@ -277,29 +273,12 @@
 		min-height: 100%;
 		margin: 0 auto;
 		padding-inline: clamp(16px, 3vw, 40px);
-		display: grid;
-		grid-template-rows: 1fr auto;
 	}
 
 	main {
 		width: 100%;
 		min-width: 0;
 		padding: clamp(28px, 5vw, 56px) 0 clamp(40px, 7vw, 72px);
-	}
-
-	footer {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: baseline;
-		gap: 6px;
-		padding: 24px 0;
-		border-top: 1px solid var(--line);
-		color: var(--muted);
-		font-size: 12px;
-	}
-
-	footer [lang='zh-Hans'] {
-		font-size: 11px;
 	}
 
 	.intro {
