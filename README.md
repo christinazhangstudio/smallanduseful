@@ -2,7 +2,7 @@
 
 Minimal bilingual browser tools. The first tool compresses JPEG, PNG, and WebP images locally in a Web Worker; files are never uploaded.
 
-Sidebar tabs each have a distinct light background color, with an outline marking the active section. **Tools** (Compress, Card bonuses) and **eBay** (eBay Support, Sealift) are collapsible groups: an indented slide-down list in the wide sidebar, and a dropdown panel in the narrow top bar.
+Sidebar tabs each have a distinct light background color, with an outline marking the active section. **Tools** (Compress, Calendar, Card bonuses) and **eBay** (eBay Support, Sealift) are collapsible groups: an indented slide-down list in the wide sidebar, and a dropdown panel in the narrow top bar.
 
 ## Development
 
@@ -12,7 +12,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-MongoDB is required for **Notes** and **Card bonuses**. Run it locally at `mongodb://127.0.0.1:27017`, or set `MONGODB_URI`; data lives in database `smallanduseful` (collections `notes`, `cardBonusChecks`, `cardBonusLocks`), with `MONGODB_DATABASE` available to override the database name. No website data is saved in localStorage, sessionStorage, or IndexedDB.
+MongoDB is required for **Notes** and **Card bonuses**. Run it locally at `mongodb://127.0.0.1:27017`, or set `MONGODB_URI`; data lives in database `smallanduseful` (collections `notes`, `cardCalendar`, `cardBonusChecks`, `cardBonusLocks`), with `MONGODB_DATABASE` available to override the database name. No website data is saved in localStorage, sessionStorage, or IndexedDB.
 
 Git excludes local environment files (including `.env.test`). Keep `.env.example` free of credentials; ignore rules do not protect files already tracked by Git or added with `git add -f`.
 
@@ -23,6 +23,14 @@ The **eBay Support / eBay 客服** tab opens [eBay's official contact flow](http
 Notes are a **public shared board**, not account-private storage. Anyone who can reach the site can read, edit, or delete them; do not store sensitive information. Reload Notes in another browser to see the latest shared data. Individual note writes avoid replacing unrelated notes from another browser; simultaneous edits to the same note use the last successful write.
 
 Notes are saved in MongoDB and survive app restarts and redeployments. Saves are confirmed only after the database write completes. If shared notes cannot load, writing is disabled until loading succeeds. Existing records in the configured `notes` collection are reused; old browser-only data is not read or imported.
+
+## Calendar
+
+**Tools → Calendar / 日历** (`/calendar`) tracks credit card events: pick a day, then add an entry with a card (from the Card bonuses list or any name), an event type (applied, approved, denied, bonus earned, annual fee due, other), and a note. Days show colored dots per event type; the side panel lists the selected day's entries (edit/delete), counts applications and approvals in the last 24 months, and lists upcoming entries.
+
+Entries are saved in MongoDB (collection `cardCalendar`) through `GET /api/card-calendar` and `PUT`/`DELETE /api/card-calendar/{id}`, and survive restarts and redeploys. Like Notes, the calendar is **public**: anyone who can reach the site can read, add, edit, or delete entries, so don't store account numbers or other private details. Browser writes must be same-origin, entries are validated in [`card-calendar.ts`](src/lib/card-calendar.ts), and the board is capped at 2,000 entries.
+
+**Future connectors.** Every entry has a `source` (`manual` for the calendar page). An automatic importer should call `saveEntry(id, entry, source)` in [`server/card-calendar.ts`](src/lib/server/card-calendar.ts) with its own source name and a stable id derived from the upstream event (for example `email-<message id>`), so re-running an import updates entries instead of duplicating them. The source is kept when someone edits the entry, and non-manual entries show “via <source>” on the page.
 
 ## Card bonuses
 

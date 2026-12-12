@@ -20,6 +20,7 @@
 			color: '#d4e4eb',
 			children: [
 				{ href: '/compress', label: 'Compress', zh: '压缩图片', color: '#d8e5cf' },
+				{ href: '/calendar', label: 'Calendar', zh: '日历', color: '#e4dcc8' },
 				{ href: '/card-bonuses', label: 'Card bonuses', zh: '开卡奖励', color: '#d9dcef' }
 			]
 		},
