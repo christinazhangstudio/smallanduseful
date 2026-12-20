@@ -12,7 +12,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-MongoDB is required for **Notes** and **Card bonuses**. Run it locally at `mongodb://127.0.0.1:27017`, or set `MONGODB_URI`; data lives in database `smallanduseful` (collections `notes`, `cardCalendar`, `cardBonusChecks`, `cardBonusLocks`), with `MONGODB_DATABASE` available to override the database name. No website data is saved in localStorage, sessionStorage, or IndexedDB.
+MongoDB is required for **Notes** and **Card bonuses**. Run it locally at `mongodb://127.0.0.1:27017`, or set `MONGODB_URI`; data lives in database `smallanduseful` (collections `notes`, `cardCalendar`, `cardCalendarSuggestions`, `cardBonusChecks`, and supporting lock/status/session collections), with `MONGODB_DATABASE` available to override the database name. No website data is saved in localStorage, sessionStorage, or IndexedDB.
 
 Git excludes local environment files (including `.env.test`). Keep `.env.example` free of credentials; ignore rules do not protect files already tracked by Git or added with `git add -f`.
 
@@ -28,9 +28,29 @@ Notes are saved in MongoDB and survive app restarts and redeployments. Saves are
 
 **Tools → Calendar / 日历** (`/calendar`) tracks credit card events: pick a day, then add an entry with a card (from the Card bonuses list or any name), an event type (applied, approved, denied, bonus earned, annual fee due, other), and a note. Days show colored dots per event type; the side panel lists the selected day's entries (edit/delete), counts applications and approvals in the last 24 months, and lists upcoming entries.
 
-Entries are saved in MongoDB (collection `cardCalendar`) through `GET /api/card-calendar` and `PUT`/`DELETE /api/card-calendar/{id}`, and survive restarts and redeploys. Like Notes, the calendar is **public**: anyone who can reach the site can read, add, edit, or delete entries, so don't store account numbers or other private details. Browser writes must be same-origin, entries are validated in [`card-calendar.ts`](src/lib/card-calendar.ts), and the board is capped at 2,000 entries.
+Entries are saved in MongoDB (collection `cardCalendar`) through `GET /api/card-calendar` and `PUT`/`DELETE /api/card-calendar/{id}`, and survive restarts and redeploys. Entries are validated in [`card-calendar.ts`](src/lib/card-calendar.ts), browser writes must be same-origin, and the calendar is capped at 2,000 entries.
 
-**Future connectors.** Every entry has a `source` (`manual` for the calendar page). An automatic importer should call `saveEntry(id, entry, source)` in [`server/card-calendar.ts`](src/lib/server/card-calendar.ts) with its own source name and a stable id derived from the upstream event (for example `email-<message id>`), so re-running an import updates entries instead of duplicating them. The source is kept when someone edits the entry, and non-manual entries show “via <source>” on the page.
+### Private access
+
+The calendar page and all `/api/card-calendar` endpoints require the owner's passphrase ([`owner.ts`](src/lib/server/owner.ts)):
+
+- **Passphrase:** set it with `npm run calendar:passphrase` (at least 14 characters). The script asks twice with hidden input, computes a salted scrypt hash (N=2^15), and writes only the hash to the cluster Secret `smallanduseful-calendar` (env `CALENDAR_PASSPHRASE_HASH`). With `-- --local` it prints the line for `.env.local` instead. Until a hash exists the calendar stays locked for everyone.
+- **Sessions:** signing in creates a random 256-bit token in an `HttpOnly`, `Secure` (HTTPS), `SameSite=Strict` cookie, valid 30 days. MongoDB (`ownerSessions`) stores only its SHA-256, expired sessions are deleted automatically, and setting a new passphrase signs out every browser. **Sign out** deletes the session.
+- **Brute force:** after 5 wrong passphrases from one address (Cloudflare's `CF-Connecting-IP`, via `ADDRESS_HEADER`) or 30 overall in 15 minutes, sign-in is refused until the window passes. scrypt also makes each guess slow.
+- **Other protections:** sign-in is a same-origin form action (SvelteKit's CSRF check), the API checks `Origin`, responses are `private, no-store`, pages can't be framed by other sites, and the page is `noindex`.
+- **Residual risk:** anyone with access to the cluster network or the MongoDB service can read the database directly (it has no password), and Kubernetes Secrets are only base64-encoded unless etcd encryption is enabled.
+
+### Email import (Gmail and Yahoo)
+
+Bank emails become **suggestions** in a “From your email” box on the calendar, where you **Add**, **Edit** (then add), or **Dismiss** each one. Nothing reaches the calendar without you.
+
+- **Connect:** create an app password for each account (Gmail: 2-Step Verification then [App passwords](https://myaccount.google.com/apppasswords); Yahoo: Account security, then Generate app password) and run `npm run mail:credentials`. The script tests each IMAP sign-in, then stores the addresses, app passwords, and a random import token in the Secret `smallanduseful-mail`. Run it again to change or disconnect an account (type `remove`).
+- **Reading:** [`imap.ts`](src/lib/server/mail/imap.ts) signs in over IMAPS, opens Gmail's All Mail or Yahoo's Inbox and Archive **read-only** (nothing is marked read or moved), searches only for mail from known bank domains since the last successful run (first run: 180 days), and reads at most 300 messages per run.
+- **Parsing, no models:** [`rules.ts`](src/lib/server/mail/rules.ts) maps the sender domain to a bank (Chase, Amex, Capital One, Citi, Discover, Wells Fargo, U.S. Bank, Bank of America, Barclays, Synchrony and more), skips offers and ads by subject (“pre-approved”, “apply now”…), finds the event (denied, approved, applied, bonus earned, annual fee due) from the subject and opening text, matches the card name against the known cards (or the name in the email, or “<Bank> card”), and uses the email's Central Time date, or the fee date written in the email. Unit tests are in `rules.test.ts`; add redacted real emails there when a bank's wording isn't recognised.
+- **Stored:** only the parsed fields, the subject, and the received time (collection `cardCalendarSuggestions`); email bodies are discarded. Each email's Message-ID becomes a stable id (`gmail-…`, `yahoo-…`), so re-reading never duplicates, and dismissed emails stay dismissed.
+- **Schedule:** the `smallanduseful-mail-import` CronJob runs hourly at :17 and calls `POST /api/card-calendar/import` with the import token. **Check email now** on the page uses your session. Runs are limited to one every 10 minutes. The box shows each account's last check, how many bank emails it read, and any sign-in error.
+
+**Other connectors.** Every entry has a `source` (`manual`, `gmail`, `yahoo`). A new importer should call `saveEntry(id, entry, source)` in [`server/card-calendar.ts`](src/lib/server/card-calendar.ts), or add suggestions like [`mail/import.ts`](src/lib/server/mail/import.ts), with a stable id derived from the upstream event, so re-running updates instead of duplicating. The source is kept when an entry is edited, and non-manual entries show “via <source>”.
 
 ## Card bonuses
 

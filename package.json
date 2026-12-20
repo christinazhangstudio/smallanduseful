@@ -11,12 +11,15 @@
 		"prepare": "svelte-kit sync || echo ''",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
-		"test": "node --test src/lib/*.test.ts src/lib/server/card-bonuses/*.test.ts"
+		"test": "node --test src/lib/*.test.ts src/lib/server/card-bonuses/*.test.ts src/lib/server/mail/*.test.ts",
+		"calendar:passphrase": "node scripts/set-calendar-passphrase.mjs",
+		"mail:credentials": "node scripts/set-mail-credentials.mjs"
 	},
 	"devDependencies": {
 		"@sveltejs/adapter-node": "^5.5.7",
 		"@sveltejs/kit": "^2.63.0",
 		"@sveltejs/vite-plugin-svelte": "^7.1.2",
+		"@types/mailparser": "^3.9.0",
 		"@types/node": "^24.19.2",
 		"svelte": "^5.56.1",
 		"svelte-check": "^4.6.0",
@@ -24,6 +27,8 @@
 		"vite": "^8.0.16"
 	},
 	"dependencies": {
+		"imapflow": "^2.15.1",
+		"mailparser": "^3.15.6",
 		"mongodb": "^7.7.0"
 	}
 }

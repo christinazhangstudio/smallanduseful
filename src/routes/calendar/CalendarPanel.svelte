@@ -19,8 +19,21 @@
 	let viewYear = $state(now.getFullYear());
 	let viewMonth = $state(now.getMonth());
 	let selected = $state(today);
-	let form = $state<{ id: string; date: string; card: string; type: EventType; note: string } | null>(null);
+	let form = $state<{ id: string; date: string; card: string; type: EventType; note: string; suggestion?: boolean } | null>(null);
 	let confirmDelete = $state<string | null>(null);
+
+	type Suggestion = { id: string; date: string; card: string; type: EventType; note: string; source: string; subject: string; receivedAt: string };
+	type MailState = {
+		accounts: Array<{ source: string; connected: boolean; lastRunAt: string | null; lastSuccessAt: string | null; scanned: number; suggested: number; error: string | null }>;
+		running: boolean;
+		pending: Suggestion[];
+	};
+	let mail = $state<MailState | null>(null);
+	let mailMessage = $state('');
+	let mailPoll: ReturnType<typeof setTimeout> | undefined;
+	const connectedAccounts = $derived(mail?.accounts.filter((account) => account.connected) ?? []);
+	const accountName = (source: string) => (source === 'gmail' ? 'Gmail' : source === 'yahoo' ? 'Yahoo' : source);
+	const stamp = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 	const typeOf = (id: EventType) => eventTypes.find((type) => type.id === id)!;
 	const issuerByCard = $derived(new Map(cards.map((card) => [card.name.toLowerCase(), card.issuer])));
@@ -68,7 +81,63 @@
 		return { applied: recent.filter((entry) => entry.type === 'applied').length, approved: recent.filter((entry) => entry.type === 'approved').length };
 	});
 
-	onMount(() => void load());
+	onMount(() => {
+		void load();
+		void loadMail();
+		return () => clearTimeout(mailPoll);
+	});
+
+	async function loadMail() {
+		try {
+			const response = await fetch('/api/card-calendar/suggestions', { cache: 'no-store' });
+			if (!response.ok) throw new Error('load failed');
+			mail = await response.json();
+			clearTimeout(mailPoll);
+			if (mail?.running) mailPoll = setTimeout(loadMail, 4000);
+		} catch {
+			// Leave the email box hidden if its state can't be read; the calendar itself still works.
+		}
+	}
+
+	async function checkEmail() {
+		mailMessage = '';
+		const response = await fetch('/api/card-calendar/import', { method: 'POST' });
+		if (response.status === 429) mailMessage = 'Email was checked in the last 10 minutes.';
+		else if (!response.ok) mailMessage = await errorText(response, 'Could not check email.');
+		await loadMail();
+	}
+
+	async function resolve(suggestion: Suggestion, action: 'accept' | 'dismiss', entry?: Omit<Suggestion, 'id' | 'source' | 'subject' | 'receivedAt'>) {
+		if (saving) return false;
+		saving = true;
+		mailMessage = '';
+		try {
+			const response = await fetch(`/api/card-calendar/suggestions/${encodeURIComponent(suggestion.id)}`, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ action, entry })
+			});
+			if (!response.ok) throw new Error(await errorText(response, 'Could not update the suggestion.'));
+			const { entry: saved } = (await response.json()) as { entry: CalendarEntry | null };
+			if (saved) {
+				entries = [...entries.filter((item) => item.id !== saved.id), saved].toSorted((a, b) => a.date.localeCompare(b.date));
+				select(saved.date);
+			}
+			if (mail) mail = { ...mail, pending: mail.pending.filter((item) => item.id !== suggestion.id) };
+			return true;
+		} catch (cause) {
+			mailMessage = cause instanceof Error ? cause.message : 'Could not update the suggestion.';
+			return false;
+		} finally {
+			saving = false;
+		}
+	}
+
+	function editSuggestion(suggestion: Suggestion) {
+		message = '';
+		select(suggestion.date);
+		form = { id: suggestion.id, date: suggestion.date, card: suggestion.card, type: suggestion.type, note: suggestion.note, suggestion: true };
+	}
 
 	async function load() {
 		loading = true;
@@ -128,6 +197,12 @@
 			message = checked;
 			return;
 		}
+		if (form.suggestion) {
+			const suggestion = mail?.pending.find((item) => item.id === form?.id);
+			if (suggestion && (await resolve(suggestion, 'accept', checked))) form = null;
+			else if (!suggestion) form = null;
+			return;
+		}
 		saving = true;
 		message = '';
 		try {
@@ -169,7 +244,7 @@
 <div class="calendar-wrap">
 <div class="calendar-panel">
 	<p class="public-note">
-		<span>Public, like Notes: anyone with the link can see and edit these entries. Don't add account numbers or other private details.</span>
+		<span>Private: only you can see these entries once signed in. Still, don't add account numbers or other sensitive details.</span>
 	</p>
 
 	{#if loadError}
@@ -220,6 +295,58 @@
 		</ul>
 	</section>
 
+	{#if mail && (connectedAccounts.length || mail.pending.length)}
+		<section class="inbox" aria-labelledby="inbox-title">
+			<header class="inbox-head">
+				<h3 id="inbox-title">From your email{#if mail.pending.length}<span class="count">{mail.pending.length}</span>{/if}</h3>
+				<button class="check" type="button" onclick={checkEmail} disabled={mail.running || !connectedAccounts.length}>
+					{mail.running ? 'Checking…' : 'Check email now'}
+				</button>
+			</header>
+			<ul class="accounts">
+				{#each mail.accounts as account (account.source)}
+					<li class:off={!account.connected} class:bad={!!account.error}>
+						<strong>{accountName(account.source)}</strong>
+						{#if !account.connected}
+							not connected
+						{:else if account.error}
+							{account.error}
+						{:else if account.lastSuccessAt}
+							checked {stamp.format(new Date(account.lastSuccessAt))} · {account.scanned} bank emails, {account.suggested} new
+						{:else}
+							connected, not checked yet
+						{/if}
+					</li>
+				{/each}
+			</ul>
+			{#if mail.pending.length}
+				<ul class="suggestions">
+					{#each mail.pending as suggestion (suggestion.id)}
+						{@const type = typeOf(suggestion.type)}
+						<li style:--type-color={type.color}>
+							<div class="suggestion-main">
+								<span class="type"><i></i>{type.label} · {shortDate.format(asDate(suggestion.date))}</span>
+								<strong class="card">
+									{#if logoFor(suggestion.card)}<img src={logoFor(suggestion.card)} alt="" width="18" height="18" />{/if}
+									{suggestion.card}
+								</strong>
+								<span class="subject">{accountName(suggestion.source)}: “{suggestion.subject}”</span>
+							</div>
+							<div class="suggestion-actions">
+								<button class="accept" type="button" onclick={() => resolve(suggestion, 'accept')} disabled={saving || !!form}>Add</button>
+								<button type="button" onclick={() => editSuggestion(suggestion)} disabled={saving || !!form}>Edit</button>
+								<button type="button" onclick={() => resolve(suggestion, 'dismiss')} disabled={saving || !!form}>Dismiss</button>
+							</div>
+						</li>
+					{/each}
+				</ul>
+			{:else}
+				<p class="muted">No new card emails to review.</p>
+			{/if}
+			{#if mailMessage}<p class="form-error" role="alert">{mailMessage}</p>{/if}
+		</section>
+	{/if}
+
 	<section class="day-panel" aria-labelledby="selected-day">
 		<header class="day-head">
 			<h3 id="selected-day">{longDate.format(asDate(selected))}</h3>
@@ -256,8 +383,9 @@
 				</label>
 				{#if message}<p class="form-error" role="alert">{message}</p>{/if}
 				<div class="form-actions">
+					{#if form.suggestion}<span class="from-email">From an email suggestion</span>{/if}
 					<button class="secondary" type="button" onclick={() => ((form = null), (message = ''))} disabled={saving}>Cancel</button>
-					<button class="primary" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+					<button class="primary" type="submit" disabled={saving}>{saving ? 'Saving…' : form.suggestion ? 'Add to calendar' : 'Save'}</button>
 				</div>
 			</form>
 		{/if}
@@ -332,6 +460,7 @@
 	}
 
 	.month,
+	.inbox,
 	.day-panel,
 	.summary {
 		padding: 16px 18px;
@@ -344,9 +473,9 @@
 	@container (min-width: 760px) {
 		.calendar-panel {
 			grid-template-columns: minmax(0, 1.4fr) minmax(280px, 1fr);
-			/* note | (load error) | day panel | summary | filler: the month spans the rows beside them, so
-			   the right-hand boxes stack tightly instead of stretching to the calendar's height. */
-			grid-template-rows: auto auto auto auto 1fr;
+			/* note | (load error) | email | day panel | summary | filler: the month spans the rows beside them,
+			   so the right-hand boxes stack tightly instead of stretching to the calendar's height. */
+			grid-template-rows: auto auto auto auto auto 1fr;
 			align-items: start;
 		}
 
@@ -361,17 +490,22 @@
 		}
 
 		.month {
-			grid-row: 3 / 6;
+			grid-row: 3 / 7;
 			grid-column: 1;
 		}
 
-		.day-panel {
+		.inbox {
 			grid-row: 3;
 			grid-column: 2;
 		}
 
-		.summary {
+		.day-panel {
 			grid-row: 4;
+			grid-column: 2;
+		}
+
+		.summary {
+			grid-row: 5;
 			grid-column: 2;
 		}
 
@@ -386,6 +520,124 @@
 		font-weight: 500;
 		text-transform: none;
 		letter-spacing: 0;
+	}
+
+	.inbox {
+		display: grid;
+		gap: 10px;
+		min-width: 0;
+	}
+
+	.inbox-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+	}
+
+	.inbox-head h3 {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+	}
+
+	.count {
+		min-width: 18px;
+		padding: 0 6px;
+		border-radius: 999px;
+		background: var(--ink);
+		color: var(--on-accent);
+		font-size: 11px;
+		line-height: 18px;
+		text-align: center;
+	}
+
+	.check {
+		padding: 5px 11px;
+		border: 1px solid var(--line);
+		border-radius: 999px;
+		background: transparent;
+		font-size: 12px;
+	}
+
+	.accounts {
+		display: grid;
+		gap: 2px;
+		margin: 0;
+		padding: 0;
+		color: var(--muted);
+		font-size: 11.5px;
+		list-style: none;
+	}
+
+	.accounts strong {
+		margin-right: 4px;
+		color: var(--ink);
+	}
+
+	.accounts .off {
+		opacity: 0.7;
+	}
+
+	.accounts .bad {
+		color: #9b3d36;
+	}
+
+	.suggestions {
+		display: grid;
+		gap: 8px;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.suggestions li {
+		display: grid;
+		gap: 8px;
+		padding: 10px 12px;
+		border: 1px dashed var(--line);
+		border-left: 3px solid var(--type-color);
+		border-radius: 10px;
+		background: color-mix(in srgb, var(--paper), #fff 20%);
+	}
+
+	.suggestion-main {
+		display: grid;
+		gap: 3px;
+		min-width: 0;
+	}
+
+	.subject {
+		color: var(--muted);
+		font-size: 12px;
+		overflow-wrap: anywhere;
+	}
+
+	.suggestion-actions {
+		display: flex;
+		gap: 6px;
+		font-size: 12px;
+	}
+
+	.suggestion-actions button {
+		padding: 4px 10px;
+		border: 1px solid var(--line);
+		border-radius: 999px;
+		background: transparent;
+	}
+
+	.suggestion-actions .accept {
+		border-color: var(--ink);
+		background: var(--ink);
+		color: var(--on-accent);
+		font-weight: 600;
+	}
+
+	.from-email {
+		margin-right: auto;
+		color: var(--muted);
+		font-size: 12px;
+		align-self: center;
 	}
 
 	.public-note {

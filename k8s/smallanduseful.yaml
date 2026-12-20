@@ -44,6 +44,29 @@ spec:
               value: https://smallanduseful.lystic.dev
             - name: MONGODB_URI
               value: mongodb://mongodb.default.svc.cluster.local:27017
+            # Real visitor address behind the Cloudflare tunnel (used to rate-limit calendar sign-in).
+            - name: ADDRESS_HEADER
+              value: cf-connecting-ip
+            # Private Calendar: set with `npm run calendar:passphrase`. Until it exists the calendar stays locked.
+            - name: CALENDAR_PASSPHRASE_HASH
+              valueFrom:
+                secretKeyRef: { name: smallanduseful-calendar, key: passphrase-hash, optional: true }
+            # Email import: set with `npm run mail:credentials`. Missing accounts are simply skipped.
+            - name: GMAIL_USER
+              valueFrom:
+                secretKeyRef: { name: smallanduseful-mail, key: gmail-user, optional: true }
+            - name: GMAIL_APP_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: smallanduseful-mail, key: gmail-app-password, optional: true }
+            - name: YAHOO_USER
+              valueFrom:
+                secretKeyRef: { name: smallanduseful-mail, key: yahoo-user, optional: true }
+            - name: YAHOO_APP_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: smallanduseful-mail, key: yahoo-app-password, optional: true }
+            - name: MAIL_IMPORT_TOKEN
+              valueFrom:
+                secretKeyRef: { name: smallanduseful-mail, key: import-token, optional: true }
           readinessProbe:
             httpGet:
               path: /healthz
@@ -139,6 +162,72 @@ spec:
                     http://smallanduseful.default.svc.cluster.local/api/card-bonuses/check)
                   echo "card bonus check: HTTP $code"
                   [ "$code" = 202 ] || [ "$code" = 429 ]
+              resources:
+                requests:
+                  cpu: 5m
+                  memory: 16Mi
+                limits:
+                  cpu: 100m
+                  memory: 32Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+---
+# Hourly email import for the private Calendar (no-op until `npm run mail:credentials` has been run).
+# 202 = started, 429 = ran in the last 10 minutes, 400 = no accounts connected yet; all count as success.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: smallanduseful-mail-import
+  namespace: default
+  labels:
+    app.kubernetes.io/name: smallanduseful-mail-import
+    app.kubernetes.io/part-of: smallanduseful
+spec:
+  schedule: "17 * * * *"
+  timeZone: America/Chicago
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 1800
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 300
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: smallanduseful-mail-import
+            app.kubernetes.io/part-of: smallanduseful
+        spec:
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 100
+            runAsGroup: 101
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: trigger
+              image: docker.io/curlimages/curl:8.11.1
+              env:
+                - name: MAIL_IMPORT_TOKEN
+                  valueFrom:
+                    secretKeyRef: { name: smallanduseful-mail, key: import-token, optional: true }
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  if [ -z "$MAIL_IMPORT_TOKEN" ]; then echo "mail import: not configured"; exit 0; fi
+                  code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 -X POST \
+                    -H "authorization: Bearer $MAIL_IMPORT_TOKEN" \
+                    http://smallanduseful.default.svc.cluster.local/api/card-calendar/import)
+                  echo "mail import: HTTP $code"
+                  [ "$code" = 202 ] || [ "$code" = 429 ] || [ "$code" = 400 ]
               resources:
                 requests:
                   cpu: 5m
