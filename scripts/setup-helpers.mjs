@@ -61,7 +61,7 @@ export function applySecret(name, data) {
 	if (result.status !== 0) throw new Error(`kubectl apply failed for Secret ${name}`);
 }
 
-export function restartDeployment() {
-	const result = spawnSync('kubectl', ['rollout', 'restart', 'deployment/smallanduseful', '-n', 'default'], { stdio: 'inherit' });
-	if (result.status !== 0) throw new Error('kubectl rollout restart failed');
+export function restartDeployment(name = 'smallanduseful') {
+	const result = spawnSync('kubectl', ['rollout', 'restart', `deployment/${name}`, '-n', 'default'], { stdio: 'inherit' });
+	if (result.status !== 0) throw new Error(`kubectl rollout restart failed for ${name}`);
 }

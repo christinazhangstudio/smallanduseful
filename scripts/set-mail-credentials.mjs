@@ -5,9 +5,8 @@
 //   Gmail: turn on 2-Step Verification, then https://myaccount.google.com/apppasswords
 //   Yahoo: Account security -> Generate app password (https://login.yahoo.com/account/security)
 // Each sign-in is tested over IMAP before saving. Values go straight into the cluster Secret
-// `smallanduseful-mail`; nothing is printed or written to disk.
+// `smallanduseful-mail`, which only the mail worker pod reads; nothing is printed or written to disk.
 
-import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { ImapFlow } from 'imapflow';
 import { applySecret, ask, closePrompts, restartDeployment } from './setup-helpers.mjs';
@@ -63,7 +62,7 @@ if (!data['gmail-user'] && !data['yahoo-user']) {
 	console.log('\nNo accounts connected; nothing saved.');
 	process.exit(0);
 }
-data['import-token'] ??= randomBytes(32).toString('base64url');
+delete data['import-token']; // no longer used: the web app asks the worker through MongoDB instead
 applySecret('smallanduseful-mail', data);
-restartDeployment();
-console.log('\nSaved. The site is restarting; use "Check email now" on /calendar in a minute (it also runs hourly).');
+restartDeployment('smallanduseful-mail-worker');
+console.log('\nSaved. The mail worker is restarting; use "Check email now" on /calendar in a minute (it also checks hourly).');

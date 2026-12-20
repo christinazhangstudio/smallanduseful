@@ -1,11 +1,12 @@
 // Reads bank emails from Gmail / Yahoo over IMAP with app passwords. Mailboxes are opened read-only (nothing
 // is marked read or moved) and only messages from known bank sender domains are downloaded.
+//
+// Runs only in the mail worker (never in the public web app). Framework-free so Node can run it directly.
 
-import { env } from '$env/dynamic/private';
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
-import { htmlToText } from '../card-bonuses/extract';
-import { bankSenders, type BankEmail } from './rules';
+import { htmlToText } from '../card-bonuses/extract.ts';
+import { bankSenders, type BankEmail } from './rules.ts';
 
 export type MailSource = 'gmail' | 'yahoo';
 export type MailAccount = { source: MailSource; user: string; pass: string; host: string; port?: number; secure?: boolean };
@@ -13,7 +14,7 @@ export type FetchedEmail = BankEmail & { messageId: string };
 
 const MAX_MESSAGES = 300;
 
-export function configuredAccounts(): MailAccount[] {
+export function accountsFromEnv(env: Record<string, string | undefined>): MailAccount[] {
 	const accounts: MailAccount[] = [];
 	if (env.GMAIL_USER && env.GMAIL_APP_PASSWORD) {
 		accounts.push({ source: 'gmail', user: env.GMAIL_USER, pass: env.GMAIL_APP_PASSWORD.replace(/\s+/g, ''), host: 'imap.gmail.com' });

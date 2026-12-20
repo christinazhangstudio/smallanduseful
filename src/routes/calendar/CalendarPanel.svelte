@@ -24,6 +24,7 @@
 
 	type Suggestion = { id: string; date: string; card: string; type: EventType; note: string; source: string; subject: string; receivedAt: string };
 	type MailState = {
+		worker: 'online' | 'offline';
 		accounts: Array<{ source: string; connected: boolean; lastRunAt: string | null; lastSuccessAt: string | null; scanned: number; suggested: number; error: string | null }>;
 		running: boolean;
 		pending: Suggestion[];
@@ -104,6 +105,7 @@
 		const response = await fetch('/api/card-calendar/import', { method: 'POST' });
 		if (response.status === 429) mailMessage = 'Email was checked in the last 10 minutes.';
 		else if (!response.ok) mailMessage = await errorText(response, 'Could not check email.');
+		else mailMessage = '';
 		await loadMail();
 	}
 
@@ -295,7 +297,7 @@
 		</ul>
 	</section>
 
-	{#if mail && (connectedAccounts.length || mail.pending.length)}
+	{#if mail && (connectedAccounts.length || mail.pending.length || mail.accounts.some((account) => account.lastRunAt))}
 		<section class="inbox" aria-labelledby="inbox-title">
 			<header class="inbox-head">
 				<h3 id="inbox-title">From your email{#if mail.pending.length}<span class="count">{mail.pending.length}</span>{/if}</h3>
@@ -304,6 +306,9 @@
 				</button>
 			</header>
 			<ul class="accounts">
+				{#if mail.worker === 'offline'}
+					<li class="bad"><strong>Email reader</strong> offline — it restarts automatically; try again in a minute.</li>
+				{/if}
 				{#each mail.accounts as account (account.source)}
 					<li class:off={!account.connected} class:bad={!!account.error}>
 						<strong>{accountName(account.source)}</strong>

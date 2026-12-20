@@ -1,57 +1,44 @@
-// Email import: reads bank emails, parses them with the rules, and stores results as suggestions for the owner
-// to add or dismiss. Only the parsed fields and the subject are stored; email bodies are discarded.
+// Web side of the email import. The public web app never holds mail credentials: it reads suggestions and the
+// worker's status from MongoDB, and records "check now" requests for the mail worker (see worker.ts).
 
-import { createHash } from 'node:crypto';
 import { error, isHttpError } from '@sveltejs/kit';
 import type { Collection } from 'mongodb';
 import type { CalendarEntry, EntryInput } from '$lib/card-calendar';
-import { autoCards, manualCards } from '../card-bonuses/cards';
 import { saveEntry } from '../card-calendar';
 import { database } from '../db';
-import { configuredAccounts, fetchBankEmails, type MailSource } from './imap';
-import { parseBankEmail, type CardOption } from './rules';
+import type { MailSource } from './imap';
+import {
+	collections as names,
+	HEARTBEAT_STALE_MS,
+	type AccountStatus,
+	type ImportRequest,
+	type StoredSuggestion,
+	type WorkerStatus
+} from './shared';
 
-export type Suggestion = EntryInput & {
-	id: string;
-	source: MailSource;
-	subject: string;
-	receivedAt: string;
-	status: 'pending' | 'accepted' | 'dismissed';
-};
-
-type StoredSuggestion = Omit<Suggestion, 'receivedAt'> & { receivedAt: Date; createdAt: Date };
-type AccountStatus = { _id: MailSource; lastRunAt: Date; lastSuccessAt?: Date; scanned: number; suggested: number; error?: string };
-type Lock = { _id: 'mail-import'; startedAt: Date; finishedAt: Date | null };
+export type Suggestion = Omit<StoredSuggestion, 'receivedAt' | 'createdAt'> & { receivedAt: string };
 
 export type ImportState = {
+	worker: 'online' | 'offline';
 	accounts: Array<{ source: MailSource; connected: boolean; lastRunAt: string | null; lastSuccessAt: string | null; scanned: number; suggested: number; error: string | null }>;
 	running: boolean;
 	pending: Suggestion[];
 };
 
-const COOLDOWN_MS = 10 * 60 * 1000;
-const MAX_RUN_MS = 10 * 60 * 1000;
-const FIRST_RUN_DAYS = 180;
-const OVERLAP_DAYS = 2;
+const REQUEST_COOLDOWN_MS = 10 * 60 * 1000;
 
-const cardOptions: CardOption[] = [...autoCards, ...manualCards].map((card) => ({
-	name: card.name.replace(/ \(free-night bonus\)$/, ''),
-	issuer: card.issuer
-}));
-
-let stores: Promise<{ suggestions: Collection<StoredSuggestion>; statuses: Collection<AccountStatus>; locks: Collection<Lock>; entries: Collection<CalendarEntry> }> | undefined;
+let stores:
+	| Promise<{ suggestions: Collection<StoredSuggestion>; statuses: Collection<AccountStatus>; worker: Collection<WorkerStatus>; requests: Collection<ImportRequest> }>
+	| undefined;
 
 function collections() {
 	stores ??= (async () => {
 		const db = await database();
-		const suggestions = db.collection<StoredSuggestion>('cardCalendarSuggestions');
-		await suggestions.createIndex({ id: 1 }, { unique: true });
-		await suggestions.createIndex({ status: 1, receivedAt: -1 });
 		return {
-			suggestions,
-			statuses: db.collection<AccountStatus>('mailImportStatus'),
-			locks: db.collection<Lock>('mailImportLocks'),
-			entries: db.collection<CalendarEntry>('cardCalendar')
+			suggestions: db.collection<StoredSuggestion>(names.suggestions),
+			statuses: db.collection<AccountStatus>(names.accountStatus),
+			worker: db.collection<WorkerStatus>(names.worker),
+			requests: db.collection<ImportRequest>(names.requests)
 		};
 	})().catch((cause) => {
 		stores = undefined;
@@ -70,116 +57,60 @@ async function safely<T>(operation: () => Promise<T>): Promise<T> {
 	}
 }
 
-/** Stable per-email id, so re-reading the same email never creates a second suggestion or entry. */
-const suggestionId = (source: MailSource, messageId: string) => `${source}-${createHash('sha256').update(messageId).digest('hex').slice(0, 24)}`;
+const online = (worker: WorkerStatus | null) => !!worker && Date.now() - worker.heartbeatAt.getTime() < HEARTBEAT_STALE_MS;
 
-const describe = (cause: unknown) => {
-	const message = cause instanceof Error ? cause.message : String(cause);
-	if (/auth|login|credentials|invalid/i.test(message)) return 'Sign-in failed: check the address and app password.';
-	return message.slice(0, 200);
-};
-
-async function importAccount(source: MailSource) {
-	const account = configuredAccounts().find((candidate) => candidate.source === source);
-	if (!account) return;
-	const { suggestions, statuses, entries } = await collections();
-	const previous = await statuses.findOne({ _id: source });
-	const since = previous?.lastSuccessAt
-		? new Date(previous.lastSuccessAt.getTime() - OVERLAP_DAYS * 86_400_000)
-		: new Date(Date.now() - FIRST_RUN_DAYS * 86_400_000);
-	const startedAt = new Date();
-	try {
-		const emails = await fetchBankEmails(account, since);
-		let suggested = 0;
-		for (const email of emails) {
-			const parsed = parseBankEmail(email, cardOptions);
-			if (!parsed) continue;
-			const id = suggestionId(source, email.messageId);
-			if (await entries.countDocuments({ id }, { limit: 1 })) continue;
-			const result = await suggestions.updateOne(
-				{ id },
-				{
-					$setOnInsert: {
-						id,
-						date: parsed.date,
-						card: parsed.card,
-						type: parsed.type,
-						note: parsed.note,
-						source,
-						subject: email.subject.slice(0, 200),
-						receivedAt: email.date,
-						status: 'pending',
-						createdAt: new Date()
-					}
-				},
-				{ upsert: true }
-			);
-			if (result.upsertedCount) suggested += 1;
-		}
-		await statuses.updateOne(
-			{ _id: source },
-			{ $set: { lastRunAt: startedAt, lastSuccessAt: startedAt, scanned: emails.length, suggested }, $unset: { error: '' } },
-			{ upsert: true }
-		);
-	} catch (cause) {
-		console.error(`Mail import failed for ${source}:`, cause);
-		await statuses.updateOne({ _id: source }, { $set: { lastRunAt: startedAt, error: describe(cause), scanned: 0, suggested: 0 } }, { upsert: true });
-	}
-}
-
-async function run(startedAt: Date) {
-	const { locks } = await collections();
-	try {
-		for (const account of configuredAccounts()) await importAccount(account.source);
-	} finally {
-		await locks.updateOne({ _id: 'mail-import', startedAt }, { $set: { finishedAt: new Date() } }).catch(() => {});
-	}
-}
-
-/** Starts an import in the background unless one ran in the last 10 minutes. Returns whether it started. */
-export function startImport(): Promise<boolean> {
+/** Asks the worker to check email now, at most once every 10 minutes. Returns whether a request was recorded. */
+export function requestImport(): Promise<boolean> {
 	return safely(async () => {
-		if (!configuredAccounts().length) error(400, 'No email accounts are connected yet. Run npm run mail:credentials.');
-		const { locks } = await collections();
-		const startedAt = new Date();
+		const { worker, requests } = await collections();
+		const status = await worker.findOne({ _id: 'worker' });
+		if (!online(status)) error(503, 'The email reader is offline. It should come back within a minute.');
+		if (!status!.accounts.length) error(400, 'No email accounts are connected yet. Run npm run mail:credentials.');
+		const requestedAt = new Date();
 		try {
-			await locks.updateOne(
-				{ _id: 'mail-import', startedAt: { $lt: new Date(startedAt.getTime() - COOLDOWN_MS) } },
-				{ $set: { startedAt, finishedAt: null } },
+			// Atomic: matches only if the last request is older than the cooldown; otherwise the upsert collides
+			// with the existing document and fails with a duplicate key error.
+			await requests.updateOne(
+				{ _id: 'request', requestedAt: { $lt: new Date(requestedAt.getTime() - REQUEST_COOLDOWN_MS) } },
+				{ $set: { requestedAt } },
 				{ upsert: true }
 			);
 		} catch (cause) {
 			if ((cause as { code?: number }).code === 11000) return false;
 			throw cause;
 		}
-		void run(startedAt);
 		return true;
 	});
 }
 
 export function getImportState(): Promise<ImportState> {
 	return safely(async () => {
-		const { suggestions, statuses, locks } = await collections();
-		const [pending, saved, lock] = await Promise.all([
+		const { suggestions, statuses, worker, requests } = await collections();
+		const [pending, saved, status, request] = await Promise.all([
 			suggestions.find({ status: 'pending' }, { projection: { _id: 0, createdAt: 0 } }).sort({ receivedAt: -1 }).limit(100).toArray(),
 			statuses.find({}).toArray(),
-			locks.findOne({ _id: 'mail-import' })
+			worker.findOne({ _id: 'worker' }),
+			requests.findOne({ _id: 'request' })
 		]);
-		const connected = new Set(configuredAccounts().map((account) => account.source));
+		const isOnline = online(status);
+		const connected = new Set(isOnline ? status!.accounts : []);
+		// Busy if the worker says so, or a request is waiting to be picked up (newer than its last run).
+		const waiting = !!request && isOnline && (!status!.lastRunAt || request.requestedAt > status!.lastRunAt);
 		return {
+			worker: isOnline ? 'online' : 'offline',
 			accounts: (['gmail', 'yahoo'] as const).map((source) => {
-				const status = saved.find((item) => item._id === source);
+				const item = saved.find((entry) => entry._id === source);
 				return {
 					source,
 					connected: connected.has(source),
-					lastRunAt: status?.lastRunAt?.toISOString() ?? null,
-					lastSuccessAt: status?.lastSuccessAt?.toISOString() ?? null,
-					scanned: status?.scanned ?? 0,
-					suggested: status?.suggested ?? 0,
-					error: status?.error ?? null
+					lastRunAt: item?.lastRunAt?.toISOString() ?? null,
+					lastSuccessAt: item?.lastSuccessAt?.toISOString() ?? null,
+					scanned: item?.scanned ?? 0,
+					suggested: item?.suggested ?? 0,
+					error: item?.error ?? null
 				};
 			}),
-			running: !!lock && !lock.finishedAt && Date.now() - lock.startedAt.getTime() < MAX_RUN_MS,
+			running: isOnline && (status!.running || waiting),
 			pending: pending.map((item) => ({ ...item, receivedAt: item.receivedAt.toISOString() }))
 		};
 	});

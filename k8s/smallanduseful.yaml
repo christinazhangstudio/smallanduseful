@@ -25,6 +25,7 @@ spec:
     spec:
       imagePullSecrets:
         - name: dockerhub-pull
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -51,22 +52,6 @@ spec:
             - name: CALENDAR_PASSPHRASE_HASH
               valueFrom:
                 secretKeyRef: { name: smallanduseful-calendar, key: passphrase-hash, optional: true }
-            # Email import: set with `npm run mail:credentials`. Missing accounts are simply skipped.
-            - name: GMAIL_USER
-              valueFrom:
-                secretKeyRef: { name: smallanduseful-mail, key: gmail-user, optional: true }
-            - name: GMAIL_APP_PASSWORD
-              valueFrom:
-                secretKeyRef: { name: smallanduseful-mail, key: gmail-app-password, optional: true }
-            - name: YAHOO_USER
-              valueFrom:
-                secretKeyRef: { name: smallanduseful-mail, key: yahoo-user, optional: true }
-            - name: YAHOO_APP_PASSWORD
-              valueFrom:
-                secretKeyRef: { name: smallanduseful-mail, key: yahoo-app-password, optional: true }
-            - name: MAIL_IMPORT_TOKEN
-              valueFrom:
-                secretKeyRef: { name: smallanduseful-mail, key: import-token, optional: true }
           readinessProbe:
             httpGet:
               path: /healthz
@@ -176,68 +161,111 @@ spec:
                     - ALL
                 readOnlyRootFilesystem: true
 ---
-# Hourly email import for the private Calendar (no-op until `npm run mail:credentials` has been run).
-# 202 = started, 429 = ran in the last 10 minutes, 400 = no accounts connected yet; all count as success.
-apiVersion: batch/v1
-kind: CronJob
+# Mail worker for the private Calendar: the only pod that holds the email app passwords (Secret
+# `smallanduseful-mail`, set with `npm run mail:credentials`). It has no ports and no Service, checks email
+# hourly and when the owner clicks "Check email now", and writes suggestions to MongoDB.
+apiVersion: apps/v1
+kind: Deployment
 metadata:
-  name: smallanduseful-mail-import
+  name: smallanduseful-mail-worker
   namespace: default
   labels:
-    app.kubernetes.io/name: smallanduseful-mail-import
+    app.kubernetes.io/name: smallanduseful-mail-worker
     app.kubernetes.io/part-of: smallanduseful
 spec:
-  schedule: "17 * * * *"
-  timeZone: America/Chicago
-  concurrencyPolicy: Forbid
-  startingDeadlineSeconds: 1800
-  successfulJobsHistoryLimit: 1
-  failedJobsHistoryLimit: 3
-  jobTemplate:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: smallanduseful-mail-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: smallanduseful-mail-worker
+        app.kubernetes.io/part-of: smallanduseful
     spec:
-      backoffLimit: 2
-      activeDeadlineSeconds: 300
-      ttlSecondsAfterFinished: 86400
-      template:
-        metadata:
-          labels:
-            app.kubernetes.io/name: smallanduseful-mail-import
-            app.kubernetes.io/part-of: smallanduseful
-        spec:
-          restartPolicy: OnFailure
+      imagePullSecrets:
+        - name: dockerhub-pull
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: worker
+          image: docker.io/czhang19/christina:smallanduseful
+          imagePullPolicy: Always
+          command: ["node", "--disable-warning=ExperimentalWarning", "src/lib/server/mail/worker.ts"]
+          env:
+            - name: MONGODB_URI
+              value: mongodb://mongodb.default.svc.cluster.local:27017
+            - name: GMAIL_USER
+              valueFrom:
+                secretKeyRef: { name: smallanduseful-mail, key: gmail-user, optional: true }
+            - name: GMAIL_APP_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: smallanduseful-mail, key: gmail-app-password, optional: true }
+            - name: YAHOO_USER
+              valueFrom:
+                secretKeyRef: { name: smallanduseful-mail, key: yahoo-user, optional: true }
+            - name: YAHOO_APP_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: smallanduseful-mail, key: yahoo-app-password, optional: true }
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              cpu: 300m
+              memory: 256Mi
           securityContext:
-            runAsNonRoot: true
-            runAsUser: 100
-            runAsGroup: 101
-            seccompProfile:
-              type: RuntimeDefault
-          containers:
-            - name: trigger
-              image: docker.io/curlimages/curl:8.11.1
-              env:
-                - name: MAIL_IMPORT_TOKEN
-                  valueFrom:
-                    secretKeyRef: { name: smallanduseful-mail, key: import-token, optional: true }
-              command:
-                - /bin/sh
-                - -c
-                - |
-                  if [ -z "$MAIL_IMPORT_TOKEN" ]; then echo "mail import: not configured"; exit 0; fi
-                  code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 -X POST \
-                    -H "authorization: Bearer $MAIL_IMPORT_TOKEN" \
-                    http://smallanduseful.default.svc.cluster.local/api/card-calendar/import)
-                  echo "mail import: HTTP $code"
-                  [ "$code" = 202 ] || [ "$code" = 429 ] || [ "$code" = 400 ]
-              resources:
-                requests:
-                  cpu: 5m
-                  memory: 16Mi
-                limits:
-                  cpu: 100m
-                  memory: 32Mi
-              securityContext:
-                allowPrivilegeEscalation: false
-                capabilities:
-                  drop:
-                    - ALL
-                readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+---
+# Nothing may connect to the worker; it may only reach DNS, MongoDB, and IMAPS (993) on the internet.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: smallanduseful-mail-worker
+  namespace: default
+  labels:
+    app.kubernetes.io/part-of: smallanduseful
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: smallanduseful-mail-worker
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - podSelector:
+            matchLabels:
+              app: mongodb
+      ports:
+        - { protocol: TCP, port: 27017 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - { protocol: TCP, port: 993 }
